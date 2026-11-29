@@ -312,6 +312,30 @@ public struct OpenClawChatTransportRouteLease: Sendable {
         _ sessionKey: String,
         _ agentID: String?) async throws -> OpenClawChatHistoryPayload
 
+    public typealias PrepareVideo = @Sendable (OpenClawChatOutboxAttachment, Int, OpenClawChatOutboxCommand) async throws -> String
+    private let prepareVideo: PrepareVideo?
+    private let inlineLimit: Int?
+
+    public func attachments(for command: OpenClawChatOutboxCommand) async throws -> [OpenClawChatAttachmentPayload] {
+        // A queued command can outlive a Gateway downgrade or a move to a WebSocket-only route.
+        if let inlineLimit {
+            var remaining = inlineLimit
+            for file in command.attachments where prepareVideo == nil || !file.mimeType.hasPrefix("video/") {
+                guard file.data.count <= remaining else { throw URLError(.dataLengthExceedsMaximum) }
+                remaining -= file.data.count
+            }
+        }
+        var result: [OpenClawChatAttachmentPayload] = []
+        for (index, attachment) in command.attachments.enumerated() {
+            let uploadID: String? = if attachment.mimeType.hasPrefix("video/"), let prepareVideo {
+                try await prepareVideo(attachment, index, command)
+            } else { nil }
+            result.append(.init(type: attachment.type, mimeType: attachment.mimeType, fileName: attachment.fileName,
+                                content: uploadID == nil ? attachment.data.base64EncodedString() : "", videoUploadID: uploadID))
+        }
+        return result
+    }
+
     private let sendTargetedMessageImpl: SendTargetedMessage
     private let requestTargetedHistoryImpl: RequestTargetedHistory
     public let sessionRoutingContract: String?
@@ -321,8 +345,12 @@ public struct OpenClawChatTransportRouteLease: Sendable {
         sendTargetedMessage: @escaping SendTargetedMessage,
         requestTargetedHistory: @escaping RequestTargetedHistory,
         sessionRoutingContract: String? = nil,
-        supportsSessionSettingsCAS: Bool = false)
+        supportsSessionSettingsCAS: Bool = false,
+        inlineLimit: Int? = nil,
+        prepareVideo: PrepareVideo? = nil)
     {
+        self.inlineLimit = inlineLimit
+        self.prepareVideo = prepareVideo
         self.sessionRoutingContract = sessionRoutingContract
         self.supportsSessionSettingsCAS = supportsSessionSettingsCAS
         self.sendTargetedMessageImpl = sendTargetedMessage

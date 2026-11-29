@@ -308,6 +308,7 @@ export async function parseMessageWithAttachments(
     maxBytes?: number;
     log?: AttachmentLog;
     supportsImages?: boolean | (() => Promise<boolean>);
+    claimVideo?: (id: string) => Promise<SavedMedia & { contentType: string }>;
     supportsInlineImages?: boolean;
     acceptNonImage?: boolean;
     /** Ephemeral image-only callers keep bounded image bytes in their request, not the media store. */
@@ -362,6 +363,26 @@ export async function parseMessageWithAttachments(
         continue;
       }
 
+      if (att.videoUploadId !== undefined) {
+        if (!opts?.claimVideo) {
+          throw new Error("This entry point cannot accept a video upload.");
+        }
+        const saved = await opts.claimVideo(att.videoUploadId);
+        savedMediaIds.push(saved.id);
+        const mediaRef = `media://inbound/${saved.id}`;
+        offloadedRefs.push({
+          id: saved.id,
+          path: saved.path,
+          mediaRef,
+          kind: "video",
+          mimeType: saved.contentType,
+          sizeBytes: saved.size,
+          label: att.fileName ?? "Video",
+          sourceIndex: idx,
+        });
+        updatedMessage += "\n[media attached: " + mediaRef + "]";
+        continue;
+      }
       const { base64: b64, label, mime } = normalizeAttachment(att, idx);
 
       if (b64.length === 0) {

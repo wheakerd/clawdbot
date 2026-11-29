@@ -41,4 +41,5 @@ export const CORE_GATEWAY_METHOD_SPECS_APPENDED = [
     "2026.11",
     CONTROL_PLANE_WRITE,
   ],
+  ["chat.videoUpload", "chat", "operator.write", "2026.11", OWN_SESSION_WRITE],
 ] as const satisfies readonly CoreGatewayMethodSpecRow[];

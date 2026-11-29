@@ -1195,6 +1195,15 @@ extension OpenClawChatViewModel {
             return update == .unavailable ? .stop : .continueFlush
         }
         self.setOutboxState(.sending, forCommandID: command.id)
+        let attachments: [OpenClawChatAttachmentPayload]
+        do {
+            attachments = try await routeLease.attachments(for: command)
+        } catch {
+            // No chat request was made. Keep the complete command for an explicit retry.
+            let update = await self.failOutboxCommand(command, outbox: outbox, retryCount: command.retryCount,
+                                                      reason: error.localizedDescription)
+            return update == .unavailable ? .stop : .continueFlush
+        }
         do {
             let response = try await routeLease.sendMessage(
                 sessionKey: command.deliverySessionKey,
@@ -1213,13 +1222,7 @@ extension OpenClawChatViewModel {
                     agentID: command.agentID,
                     sessionRoutingContract: command.routingContract),
                 idempotencyKey: command.id,
-                attachments: command.attachments.map {
-                    OpenClawChatAttachmentPayload(
-                        type: $0.type,
-                        mimeType: $0.mimeType,
-                        fileName: $0.fileName,
-                        content: $0.data.base64EncodedString())
-                })
+                attachments: attachments)
             if response.status == "error" || response.status == "timeout" {
                 // Gateway rejection consumes a retry attempt, unlike a
                 // transport failure that proved the request was not sent.
