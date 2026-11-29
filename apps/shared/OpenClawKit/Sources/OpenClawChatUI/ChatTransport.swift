@@ -312,7 +312,10 @@ public struct OpenClawChatTransportRouteLease: Sendable {
         _ sessionKey: String,
         _ agentID: String?) async throws -> OpenClawChatHistoryPayload
 
-    public typealias PrepareVideo = @Sendable (OpenClawChatOutboxAttachment, Int, OpenClawChatOutboxCommand) async throws -> String
+    public typealias PrepareVideo = @Sendable (
+        OpenClawChatOutboxAttachment,
+        Int,
+        OpenClawChatOutboxCommand) async throws -> String
     private let prepareVideo: PrepareVideo?
     private let inlineLimit: Int?
 
@@ -320,7 +323,7 @@ public struct OpenClawChatTransportRouteLease: Sendable {
         // A queued command can outlive a Gateway downgrade or a move to a WebSocket-only route.
         if let inlineLimit {
             var remaining = inlineLimit
-            for file in command.attachments where prepareVideo == nil || !file.mimeType.hasPrefix("video/") {
+            for file in command.attachments where self.prepareVideo == nil || !file.mimeType.hasPrefix("video/") {
                 guard file.data.count <= remaining else { throw URLError(.dataLengthExceedsMaximum) }
                 remaining -= file.data.count
             }
@@ -329,9 +332,15 @@ public struct OpenClawChatTransportRouteLease: Sendable {
         for (index, attachment) in command.attachments.enumerated() {
             let uploadID: String? = if attachment.mimeType.hasPrefix("video/"), let prepareVideo {
                 try await prepareVideo(attachment, index, command)
-            } else { nil }
-            result.append(.init(type: attachment.type, mimeType: attachment.mimeType, fileName: attachment.fileName,
-                                content: uploadID == nil ? attachment.data.base64EncodedString() : "", videoUploadID: uploadID))
+            } else {
+                nil
+            }
+            result.append(.init(
+                type: attachment.type,
+                mimeType: attachment.mimeType,
+                fileName: attachment.fileName,
+                content: uploadID == nil ? attachment.data.base64EncodedString() : "",
+                videoUploadID: uploadID))
         }
         return result
     }

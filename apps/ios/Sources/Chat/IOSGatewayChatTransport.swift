@@ -121,11 +121,17 @@ ChatPRReaderTransport {
         let limits = await gateway.currentAttachmentLimits(ifCurrentRoute: route) ?? .legacyClientFallback
         var prepareVideo: OpenClawChatTransportRouteLease.PrepareVideo?
         if let loader = self.sourceResourceLoader, limits.maxVideoUploadBytes != nil,
-           await loader.supportsVideoUpload(route) {
+           await loader.supportsVideoUpload(route)
+        {
             prepareVideo = { video, index, command in
                 let target = self.sessionTarget(for: command.deliverySessionKey, overrideAgentID: command.agentID)
-                return try await loader.uploadVideo(video, index: index, sessionKey: target.sessionKey,
-                                                    agentID: target.agentID, commandID: command.id, route: route)
+                return try await loader.uploadVideo(
+                    video,
+                    index: index,
+                    sessionKey: target.sessionKey,
+                    agentID: target.agentID,
+                    commandID: command.id,
+                    route: route)
             }
         }
         return .available(OpenClawChatTransportRouteLease(
@@ -150,7 +156,9 @@ ChatPRReaderTransport {
                     ifCurrentRoute: route)
             },
             sessionRoutingContract: routingContract,
-            supportsSessionSettingsCAS: supportsSettingsCAS, inlineLimit: limits.maxBytes, prepareVideo: prepareVideo))
+            supportsSessionSettingsCAS: supportsSettingsCAS,
+            inlineLimit: limits.maxBytes,
+            prepareVideo: prepareVideo))
     }
 
     func acquireSwarmRouteLease() async -> OpenClawChatSwarmRouteLease? {
@@ -556,7 +564,8 @@ ChatPRReaderTransport {
         guard let route = await self.currentSessionMutationRoute() else { return nil }
         guard let limits = await self.gateway.currentAttachmentLimits(ifCurrentRoute: route) else { return nil }
         guard self.sourceResourceLoader != nil, self.outboxGatewayID != nil,
-              await self.sourceResourceLoader?.supportsVideoUpload(route) == true else {
+              await self.sourceResourceLoader?.supportsVideoUpload(route) == true
+        else {
             return GatewayAttachmentLimits(maxBytes: limits.maxBytes, maxImageBytes: limits.maxImageBytes)
         }
         return limits
