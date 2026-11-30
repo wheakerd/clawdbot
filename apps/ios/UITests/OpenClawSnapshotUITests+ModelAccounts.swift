@@ -145,6 +145,7 @@ extension OpenClawSnapshotUITests {
         let chip = self.inlineModelChip(in: app)
         XCTAssertTrue(chip.waitForExistence(timeout: 8))
         chip.tap()
+        self.openModelSheetFromMenu(in: app)
         let xai = app.buttons["chat-model-picker-provider-xai"]
         if !xai.waitForExistence(timeout: 3) { self.expandModelPickerSheet(in: app) }
         XCTAssertTrue(xai.waitForExistence(timeout: 3), app.debugDescription)
