@@ -1054,10 +1054,6 @@
   background: color-mix(in srgb, var(--text-strong) 7%, transparent);
 }
 
-.chat-mobile-primary-action {
-  display: none;
-}
-
 .chat-desktop-primary-action {
   display: contents;
 }
@@ -1091,9 +1087,7 @@
    The idle microphone joins the tier so its wash matches the disc beside it. */
 .agent-chat__input .agent-chat__attach-menu .agent-chat__input-btn.agent-chat__input-btn--attach,
 .agent-chat__input :where(.agent-chat__composer-actions > .chat-talk-control) .chat-send-btn--voice,
-.agent-chat__input.agent-chat__input--chat
-  :is(.chat-mobile-primary-action, .chat-desktop-primary-action)
-  .chat-send-btn,
+.agent-chat__input.agent-chat__input--chat .chat-desktop-primary-action .chat-send-btn,
 .new-session-page__composer .agent-chat__input .chat-send-btn.new-session-page__start-submit {
   width: var(--chat-composer-send-size);
   min-width: var(--chat-composer-send-size);
@@ -1368,7 +1362,8 @@
     order: 1;
   }
 
-  .agent-chat__input--mobile-toolbar .agent-chat__composer-trail {
+  .agent-chat__input--mobile-toolbar:not(.agent-chat__input--dictating)
+    .agent-chat__composer-trail {
     display: contents;
   }
 

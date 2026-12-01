@@ -2778,22 +2778,6 @@ openclaw-chat-ci-details {
     }
   }
 
-  /* Dictation reduces the footer to Stop + Send. Keep that pair docked to the
-     right even though the regular mobile footer releases the trail wrapper. */
-  .agent-chat__input--chat.agent-chat__input--dictating .agent-chat__composer-footer {
-    justify-content: flex-end;
-  }
-
-  .agent-chat__input--chat.agent-chat__input--dictating .agent-chat__composer-trail {
-    display: flex;
-    flex: 1 1 auto;
-    justify-content: flex-end;
-  }
-
-  .agent-chat__input--chat.agent-chat__input--dictating .agent-chat__composer-actions {
-    margin-left: auto;
-  }
-
   @media (max-width: 768px),
     (max-width: 932px) and (max-height: 500px) and (orientation: landscape),
     (pointer: coarse) {
@@ -2819,10 +2803,6 @@ openclaw-chat-ci-details {
   .agent-chat__input--chat .chat-mobile-primary-action {
     display: inline-flex;
     margin-inline-start: var(--chat-mobile-row-action-gap);
-  }
-
-  .agent-chat__input--chat .chat-desktop-primary-action:not(.chat-mobile-primary-action) {
-    display: none;
   }
 
   .agent-chat__input--chat .chat-mobile-primary-action .chat-send-btn {

@@ -155,6 +155,7 @@
 
 .agent-chat__input--dictating .agent-chat__composer-trail {
   grid-column: 1;
+  flex: 1;
 }
 
 .agent-chat__composer-controls .chat-controls__model-settings {

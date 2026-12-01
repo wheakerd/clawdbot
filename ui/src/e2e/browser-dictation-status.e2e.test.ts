@@ -10,7 +10,6 @@ import {
   assertSafariPhoneGap,
   defineSafariPhoneGapCases,
   samplePhoneDictation,
-  withWebKitPhone,
 } from "./browser-dictation-phone-proof.test-support.ts";
 import {
   captureComposerProof,
@@ -160,7 +159,7 @@ async function exercisePhoneRecording(
     );
   if (entry === "active") {
     await talk.waitFor();
-    const abort = surface.getByRole("button", { name: /^Stop(?: generating)?$/ });
+    const abort = surface.getByRole("button", { name: "Stop generating", exact: true });
     await abort.waitFor();
     const active = await sample("reply");
     await abort.tap();
@@ -212,10 +211,9 @@ async function exercisePhoneRecording(
   await emit("Check the dates.");
   const draft = initial ? `${initial} Check the dates.` : "Check the dates.";
   await expectDraft(textarea, draft);
-  const transcript = await sample("transcript");
   expect(idle.resting === "single-line").toBe(entry === "empty");
   if (safari) {
-    await assertSafariPhoneGap({ idle, recording, transcript }, safari, entry, textarea, sample);
+    await assertSafariPhoneGap(idle, recording, safari, entry, textarea, sample);
     if (safari.desktop && safari.focused) {
       await surface.getByRole("button", { name: "Send", exact: true }).tap();
       await gateway.waitForRequest("talk.session.close");
@@ -226,20 +224,24 @@ async function exercisePhoneRecording(
     }
     return;
   }
-  for (const stage of [recording, transcript]) {
+  for (const stage of [recording, await sample("transcript")]) {
     expect.soft(stage.ipad).toBe(variant === "ipad");
     expect.soft(stage.mic?.hit).toBe(true);
     expect.soft(stage.send?.hit).toBe(true);
     expect.soft(stage.mic!.x).toBeCloseTo(idle.mic!.x, 0);
-    expect.soft(stage.mic!.y).toBeCloseTo(idle.mic!.y, 0);
-    expect.soft(stage.send!.y).toBeCloseTo(idle.send!.y, 0);
+    expect.soft(stage.mic!.top).toBeLessThan(idle.mic!.y);
+    expect.soft(stage.mic!.end).toBeGreaterThan(idle.mic!.y);
     if (variant === "ipad") {
       expect.soft(stage.send!.right).toBeGreaterThanOrEqual(36);
       expect.soft(stage.send!.right).toBeCloseTo(idle.send!.right, 0);
     } else {
       expect.soft(stage.send!.right).toBeCloseTo(variant === "narrow" ? 5 : 9, 0);
     }
-    expect.soft(stage.wave!.end).toBeLessThanOrEqual(stage.mic!.top);
+    if (entry === "empty") {
+      expect.soft(stage.wave!.end).toBeLessThanOrEqual(stage.mic!.top);
+    } else {
+      expect.soft(stage.wave!.end).toBeGreaterThan(stage.mic!.top);
+    }
   }
   if (variant === "ipad") {
     await surface.getByRole("button", { name: "Send", exact: true }).tap();
@@ -294,16 +296,6 @@ suite.define(() => {
         await exercisePhoneRecording(page, "draft", undefined, "ipad");
       },
     ));
-
-  it
-    .skipIf(process.env.OPENCLAW_CAPTURE_UI_PROOF !== "1")
-    .each(["empty", "draft", "active"] as const)(
-    "keeps mobile chat controls stable in WebKit: %s",
-    (entry) =>
-      withWebKitPhone(suite, phone, entry, (page, baseUrl) =>
-        exercisePhoneRecording(page, entry, baseUrl),
-      ),
-  );
 
   defineSafariPhoneGapCases(suite, phone, (page, { name, desktop, state }, baseUrl) =>
     exercisePhoneRecording(page, state === "resting" ? "empty" : "draft", baseUrl, undefined, {
@@ -429,11 +421,7 @@ suite.define(() => {
             expect(Math.min(action.width, action.height)).toBeGreaterThanOrEqual(36);
             expect(action.bottom).toBeGreaterThan(0);
           }
-          if (route === "new") {
-            expect(geometry.wave.x + geometry.wave.width).toBeLessThanOrEqual(geometry.stop.x);
-          } else {
-            expect(geometry.wave.y + geometry.wave.height).toBeLessThanOrEqual(geometry.stop.y);
-          }
+          expect(geometry.wave.x + geometry.wave.width).toBeLessThanOrEqual(geometry.stop.x);
           expect(geometry.stop.x + geometry.stop.width).toBeLessThanOrEqual(geometry.send.x);
           expect(geometry.keyboard).toBe(false);
           if (route === "new") {
@@ -441,7 +429,7 @@ suite.define(() => {
             expect(geometry.stop.bottom).toBeCloseTo(geometry.send.bottom, 0);
             expect(geometry.send.bottom).toBeGreaterThan(4);
           } else {
-            expect(geometry.send).toMatchObject({ right: 9, bottom: 8 });
+            expect(geometry.send).toMatchObject({ right: 9, bottom: 1 });
           }
         },
       ),

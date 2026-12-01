@@ -17,8 +17,8 @@ import type {
   BindComposerActionMenu,
   ComposerMenuAction,
 } from "../../../plugins/control-ui-actions.ts";
-import type { ChatComposerPlusMenuView } from "../composer-capability-types.ts";
 import "../../../styles/chat/composer-context-strip.css";
+import type { ChatComposerPlusMenuView } from "../composer-capability-types.ts";
 import { hasVisibleChatActivityPills } from "./chat-activity-pills-visibility.ts";
 import { createChatAttachmentInputHandle } from "./chat-attachment-inputs.ts";
 import { ChatAttachmentInputs } from "./chat-attachment-inputs.tsx";
@@ -641,7 +641,14 @@ export function renderChatComposerView(
                   }}
                 </Show>
                 <ComposerDictationStatus readDictation={() => context().dictation} />
-                <div class="agent-chat__composer-actions">
+                <div
+                  class="agent-chat__composer-actions"
+                  onMouseDown={(event) => {
+                    if (event.target instanceof Element && event.target.closest(".chat-send-btn")) {
+                      context().runControlsProps.onPrimaryActionMouseDown(event);
+                    }
+                  }}
+                >
                   <ChatPrimaryActions {...context().runControlsProps} />
                 </div>
               </div>

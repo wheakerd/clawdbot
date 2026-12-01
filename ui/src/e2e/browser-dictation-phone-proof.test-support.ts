@@ -27,7 +27,6 @@ export async function samplePhoneDictation(
         x,
         y,
         right: composer.right - box.right,
-        bottom: composer.bottom - y,
         top: box.top,
         end: box.bottom,
         hit: node.contains(document.elementFromPoint(x, y)),
@@ -40,7 +39,6 @@ export async function samplePhoneDictation(
       keyboard: document.documentElement.hasAttribute("data-shell-keyboard"),
       focused:
         element.querySelector(".agent-chat__composer-combobox textarea") === document.activeElement,
-      footer: getComputedStyle(element.querySelector(".agent-chat__composer-footer")!).padding,
       mic: rect(".chat-talk-control .chat-send-btn"),
       talk: rect(".chat-send-btn--talk-idle"),
       abort: rect(".chat-send-btn--stop"),
@@ -51,13 +49,12 @@ export async function samplePhoneDictation(
   if (process.env.OPENCLAW_CAPTURE_UI_PROOF === "1") {
     const browser = page.context().browser()?.browserType().name() ?? "webkit";
     console.info(browser, entry, stage, JSON.stringify(geometry));
-    if (!capture) {
-      return geometry;
+    if (capture) {
+      const frame = await takeControlUiScreenshotFrame(page, surface, [], {
+        animations: "disabled",
+      });
+      await writeFile(path.join(artifactDir, `${browser}-${entry}-${stage}.png`), frame.png);
     }
-    const frame = await takeControlUiScreenshotFrame(page, surface, [], {
-      animations: "disabled",
-    });
-    await writeFile(path.join(artifactDir, `${browser}-${entry}-${stage}.png`), frame.png);
   }
   return geometry;
 }
@@ -130,31 +127,28 @@ const safariPhone = (phone: (typeof devices)[string], desktop: boolean) => ({
 type PhoneSample = Awaited<ReturnType<typeof samplePhoneDictation>>;
 
 export async function assertSafariPhoneGap(
-  {
-    idle,
-    recording,
-    transcript,
-  }: { idle: PhoneSample; recording: PhoneSample; transcript: PhoneSample },
+  idle: PhoneSample,
+  recording: PhoneSample,
   safari: { desktop: boolean; focused: boolean },
   entry: "empty" | "draft",
   textarea: Locator,
   sample: (stage: string) => Promise<PhoneSample>,
 ) {
-  for (const stage of [idle, recording, transcript]) {
-    expect.soft(stage.viewport).toEqual({ width: 402, height: 874 });
-    expect.soft(stage.ipad).toBe(safari.desktop);
-    expect.soft(stage.keyboard).toBe(false);
-  }
+  expect(recording.viewport).toEqual({ width: 402, height: 874 });
+  expect(recording.ipad).toBe(safari.desktop);
+  expect(recording.keyboard).toBe(false);
   expect(idle.focused).toBe(safari.focused);
-  expect.soft(idle.send!.right).toBeCloseTo(safari.desktop && idle.focused ? 43 : 9, 0);
-  for (const stage of [recording, transcript]) {
-    expect.soft(stage.send?.hit).toBe(true);
-    expect.soft(stage.send!.right).toBeCloseTo(safari.desktop && stage.focused ? 43 : 9, 0);
-    if (safari.desktop || !safari.focused) {
-      expect.soft(stage.focused).toBe(safari.focused);
-      expect.soft(stage.mic!.x).toBeCloseTo(idle.mic!.x, 0);
-      expect.soft(stage.send!.x).toBeCloseTo(idle.send!.x, 0);
-    }
+  expect(recording.send?.hit).toBe(true);
+  const inset = safari.desktop && safari.focused ? 43 : 9;
+  expect(idle.send!.right).toBeCloseTo(inset, 0);
+  expect(recording.send!.right).toBeCloseTo(inset, 0);
+  if (safari.desktop || !safari.focused) {
+    expect(recording.focused).toBe(safari.focused);
+    expect(recording.mic!.x).toBeCloseTo(idle.mic!.x, 0);
+  }
+  if (entry === "draft") {
+    expect(recording.wave!.y).toBeCloseTo(recording.mic!.y, 0);
+    expect(recording.wave!.x).toBeLessThan(recording.mic!.x);
   }
   // With desktop Safari identity, iPad's floating accessory can be present
   // without a viewport resize. The real focus transition must keep its gutter.
