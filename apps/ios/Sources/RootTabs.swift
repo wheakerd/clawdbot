@@ -190,6 +190,8 @@ struct RootTabs: View {
                     viewModel.startNewChatDraft(focusComposer: UIDevice.current.userInterfaceIdiom == .phone)
                 }
             }
+            // Pages that can't reach the Gateway, sheets included, offer the same recovery as the chat.
+            .environment(\.gatewayPageRecovery, self.gatewayPageRecovery)
     }
 
     private var chatOwnerTaskIdentity: ChatOwnerTaskIdentity {
@@ -417,13 +419,11 @@ struct RootTabs: View {
         case .desktop:
             ControlUIHubScreen(
                 page: .desktop(source: nil, session: nil),
-                headerSidebarAction: self.sidebarHeaderAction,
-                gatewayAction: { self.selectSidebarDestination(.gateway) })
+                headerSidebarAction: self.sidebarHeaderAction)
         case .terminal:
             ControlUIHubScreen(
                 page: .terminal,
-                headerSidebarAction: self.sidebarHeaderAction,
-                gatewayAction: { self.selectSidebarDestination(.gateway) })
+                headerSidebarAction: self.sidebarHeaderAction)
         }
     }
 
@@ -912,6 +912,15 @@ extension RootTabs {
         self.settingsSheetPath = path
         self.settingsToolQuery = toolQuery
         self.presentedSheet = .settings
+    }
+
+    private var gatewayPageRecovery: GatewayPageRecovery {
+        var recovery = GatewayPageRecovery()
+        recovery.openConnectionSettings = { self.selectSettingsRoute(.gateway) }
+        if self.hasNeverHadGateway {
+            recovery.startFirstGatewaySetup = { self.evaluateOnboardingPresentation(force: true) }
+        }
+        return recovery
     }
 
     private func selectSettingsRoute(_ route: SettingsRoute) {
