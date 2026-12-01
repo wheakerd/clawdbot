@@ -366,8 +366,7 @@ export function renderChatPrimaryActionsSolid(props: ChatRunControlsProps) {
     (!props.connected ||
       props.sending ||
       Boolean(props.submitDisabledReason) ||
-      Boolean(props.readDictation?.()?.locksComposer) ||
-      (props.mobileComposer && dictating()));
+      Boolean(props.readDictation?.()?.locksComposer));
   const AbortAction = renderChatAbortActionSolid;
   const VoiceButton = renderComposerVoiceButtonSolid;
   const abortInMicSlot = () =>
@@ -394,7 +393,12 @@ export function renderChatPrimaryActionsSolid(props: ChatRunControlsProps) {
         </Show>
       </span>
       <Show when={props.onToggleVoice && (props.voiceActive || props.talkReady)}>
+        {/* Keep the idle Talk slot while recording so Stop stays on the mic target. */}
         <openclaw-tooltip
+          style={{
+            visibility:
+              props.mobileComposer && !props.voiceActive && dictating() ? "hidden" : undefined,
+          }}
           prop:content={
             props.voiceActive ? talkLabel() : (props.submitDisabledReason ?? talkLabel())
           }

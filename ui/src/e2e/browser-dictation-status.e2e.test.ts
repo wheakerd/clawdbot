@@ -229,6 +229,7 @@ async function exercisePhoneRecording(
   const wave = surface.locator('.agent-chat__voice-activity[data-status="listening"]');
   await wave.locator("canvas[data-ready]").waitFor({ timeout: 5_000 });
   const recording = await sample("recording");
+  expect.soft(await talk.isVisible()).toBe(false);
   await emit("Check the dates.");
   const draft = initial ? `${initial} Check the dates.` : "Check the dates.";
   await expectDraft(textarea, draft);

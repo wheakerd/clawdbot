@@ -725,7 +725,7 @@
    reserve its physical-right space while the editor or keyboard is active. */
 :root[data-ipad-browser][data-shell-keyboard] .agent-chat__composer-footer,
 :root[data-ipad-browser]
-  .agent-chat__composer-input-row:focus-within
+  :is(.agent-chat__composer-input-row, .cmd-palette__entry):focus-within
   ~ .agent-chat__composer-footer {
   padding-right: calc(6px + var(--chat-composer-send-size));
 }
