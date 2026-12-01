@@ -360,35 +360,40 @@ export function renderChatPrimaryActionsSolid(props: ChatRunControlsProps) {
   );
   const talkLabel = () =>
     t(props.voiceActive ? "chat.composer.stopVoiceInput" : "chat.composer.realtimeTalkCapability");
+  const dictating = () => props.readDictation?.()?.active;
   const talkDisabled = () =>
     !props.voiceActive &&
     (!props.connected ||
       props.sending ||
       Boolean(props.submitDisabledReason) ||
-      Boolean(props.readDictation?.()?.locksComposer));
+      Boolean(props.readDictation?.()?.locksComposer) ||
+      (props.mobileComposer && dictating()));
   const AbortAction = renderChatAbortActionSolid;
   const VoiceButton = renderComposerVoiceButtonSolid;
-  const dictating = () => props.readDictation?.()?.active;
   const abortInMicSlot = () =>
     props.mobileComposer && props.canAbort && !hasComposedContent() && !dictating();
   return (
     <>
-      <Show when={!abortInMicSlot() && (props.readDictation || props.microphonePicker)}>
-        <VoiceButton
-          connected={props.connected}
-          readDictation={props.readDictation}
-          onDirectDictationStart={props.onDirectDictationStart}
-          microphonePicker={microphonePicker}
-          disabled={props.voiceActive || !props.readDictation}
-        />
-      </Show>
-      <Show
-        when={
-          props.onToggleVoice &&
-          (props.voiceActive || props.talkReady) &&
-          (!props.mobileComposer || !dictating())
-        }
-      >
+      {/* Stable slot boundaries keep Solid from moving the focused Talk sibling. */}
+      <span class="chat-composer-mic-slot">
+        <Show
+          when={!abortInMicSlot()}
+          fallback={
+            <AbortAction canAbort={props.canAbort} onAbort={props.onAbort} inMicrophoneSlot />
+          }
+        >
+          <Show when={props.readDictation || props.microphonePicker}>
+            <VoiceButton
+              connected={props.connected}
+              readDictation={props.readDictation}
+              onDirectDictationStart={props.onDirectDictationStart}
+              microphonePicker={microphonePicker}
+              disabled={props.voiceActive || !props.readDictation}
+            />
+          </Show>
+        </Show>
+      </span>
+      <Show when={props.onToggleVoice && (props.voiceActive || props.talkReady)}>
         <openclaw-tooltip
           prop:content={
             props.voiceActive ? talkLabel() : (props.submitDisabledReason ?? talkLabel())
@@ -453,22 +458,20 @@ export function renderChatPrimaryActionsSolid(props: ChatRunControlsProps) {
           </button>
         </openclaw-tooltip>
       </Show>
-      <span
-        class={[
-          "chat-mobile-primary-action chat-desktop-primary-action",
-          { "chat-stop-in-mic-slot": abortInMicSlot() },
-        ]}
-      >
-        {props.voiceActive ||
-        abortInMicSlot() ||
-        (!dictating() && props.canAbort && !hasSendableContent()) ? (
-          <AbortAction {...props} inMicrophoneSlot={abortInMicSlot()} />
-        ) : props.readDictation?.()?.active &&
-          (!props.submitDisabledReason || canSubmitBeforeChatHistory(props.draft)) ? (
-          <ComposerDictationSendAction readDictation={props.readDictation} onSend={props.onSend} />
-        ) : (
-          <SendAction />
-        )}
+      <span class="chat-mobile-primary-action chat-desktop-primary-action">
+        <Show when={!abortInMicSlot()}>
+          {props.voiceActive || (!dictating() && props.canAbort && !hasSendableContent()) ? (
+            <AbortAction canAbort={props.canAbort} onAbort={props.onAbort} />
+          ) : props.readDictation?.()?.active &&
+            (!props.submitDisabledReason || canSubmitBeforeChatHistory(props.draft)) ? (
+            <ComposerDictationSendAction
+              readDictation={props.readDictation}
+              onSend={props.onSend}
+            />
+          ) : (
+            <SendAction />
+          )}
+        </Show>
       </span>
     </>
   );

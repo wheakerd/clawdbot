@@ -2800,7 +2800,7 @@ openclaw-chat-ci-details {
   }
 }
 @media (max-width: 560px) {
-  .agent-chat__input--chat .chat-mobile-primary-action {
+  .agent-chat__input--chat .chat-mobile-primary-action:not(:empty) {
     display: inline-flex;
     margin-inline-start: var(--chat-mobile-row-action-gap);
   }

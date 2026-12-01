@@ -10,16 +10,6 @@
   height: var(--chat-composer-send-size);
 }
 
-[data-mobile-composer] .chat-send-btn:is(.chat-send-btn--talk-idle, .chat-send-btn--voice-live) {
-  order: -1;
-}
-
-[data-mobile-composer] .chat-stop-in-mic-slot {
-  display: inline-flex;
-  order: -2;
-  margin-inline: 0 calc(2 * var(--chat-mobile-row-action-gap, 0px));
-}
-
 /* Native mobile presentation is supplied by the pane, independently of width. */
 [data-mobile-composer] {
   --chat-composer-bottom-gap: 10px;
@@ -150,16 +140,6 @@
     max-width: none;
     margin: calc(-7px - var(--chat-attachment-hit-slop)) calc(-1 * var(--chat-mobile-resting-inset))
       0;
-  }
-}
-
-/* Match the compact inset while unfocused. Keep iPad’s physical-right
-   accessory clearance while editing, even without a viewport resize. */
-@container chat-composer (max-width: 480px) {
-  :root:not([data-shell-keyboard])
-    [data-mobile-composer]:not(:has(.agent-chat__composer-input-row:focus-within))
-    .agent-chat__composer-footer {
-    padding-right: var(--chat-mobile-resting-inset);
   }
 }
 

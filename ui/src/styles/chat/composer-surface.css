@@ -721,10 +721,12 @@
   min-width: 0;
 }
 
-/* iPadOS can float its keyboard accessory over the expanded footer without
-   changing the viewport or safe area. Keep its physical-right clearance in RTL
-   too. The unfocused one-line composer has no footer box and needs no gutter. */
-:root[data-ipad-browser] .agent-chat__composer-footer {
+/* The floating iPad accessory can appear without a viewport resize. Only
+   reserve its physical-right space while the editor or keyboard is active. */
+:root[data-ipad-browser][data-shell-keyboard] .agent-chat__composer-footer,
+:root[data-ipad-browser]
+  .agent-chat__composer-input-row:focus-within
+  ~ .agent-chat__composer-footer {
   padding-right: calc(6px + var(--chat-composer-send-size));
 }
 
@@ -1054,6 +1056,7 @@
   background: color-mix(in srgb, var(--text-strong) 7%, transparent);
 }
 
+.chat-composer-mic-slot,
 .chat-desktop-primary-action {
   display: contents;
 }
@@ -1086,7 +1089,7 @@
 /* Keep the painted primary surface independent of the target, including hover.
    The idle microphone joins the tier so its wash matches the disc beside it. */
 .agent-chat__input .agent-chat__attach-menu .agent-chat__input-btn.agent-chat__input-btn--attach,
-.agent-chat__input :where(.agent-chat__composer-actions > .chat-talk-control) .chat-send-btn--voice,
+.agent-chat__input :where(.agent-chat__composer-actions .chat-talk-control) .chat-send-btn--voice,
 .agent-chat__input.agent-chat__input--chat .chat-desktop-primary-action .chat-send-btn,
 .new-session-page__composer .agent-chat__input .chat-send-btn.new-session-page__start-submit {
   width: var(--chat-composer-send-size);

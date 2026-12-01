@@ -121,10 +121,10 @@ suite.define(() => {
               document.documentElement.dir = "ltr";
             });
           }
-          const focusedGap = await gap();
           await send.focus();
-          expect(await gap()).toBe(focusedGap);
+          await expect.poll(rightControlGap).toBeLessThan(16);
           if (ipad) {
+            await textarea.focus();
             for (const width of [820, 600]) {
               await page.setViewportSize({ width, height: 1000 });
               await expectButtonClearance();

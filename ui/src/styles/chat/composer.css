@@ -707,7 +707,7 @@
 /* The resting microphone is the narrowest glyph in the row, so its box tucks
    into the gap on each side to hold the row's ink rhythm. The group wash
    paints on the actions' 30px tier, level with the send disc beside it. */
-.agent-chat__input .agent-chat__composer-actions > .chat-talk-control {
+.agent-chat__input .agent-chat__composer-actions .chat-talk-control {
   box-sizing: border-box;
   height: var(--chat-composer-send-size);
   margin-inline: var(--chat-composer-talk-tuck, 0px);
@@ -1096,7 +1096,10 @@
     margin-block: -8px;
   }
 
-  .agent-chat__composer-actions:has(> .chat-talk-control) {
+  .agent-chat__composer-actions:has(
+    > .chat-talk-control,
+    > .chat-composer-mic-slot > .chat-talk-control
+  ) {
     flex-direction: row;
   }
 
