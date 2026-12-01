@@ -6,6 +6,7 @@ import {
   waitForControlUiFrameLayout,
 } from "../test-helpers/control-ui-e2e-screenshot.ts";
 import { installMockGateway } from "../test-helpers/control-ui-e2e.ts";
+import { pressOriginalActionCenter } from "./browser-dictation-phone-proof.test-support.ts";
 import { openChatSidePanelType } from "./chat-side-panel.test-support.ts";
 import { createControlUiE2eSuite } from "./control-ui-e2e-suite.test-support.ts";
 
@@ -153,15 +154,11 @@ suite.define(() => {
               const method = isNew ? "sessions.create" : "sessions.companion.ask";
               const draft = "Review the next step.";
               await editor.fill(draft);
-              await expect.poll(() => action.isEnabled()).toBe(true);
               expect(await editor.evaluate((el) => el === document.activeElement)).toBe(true);
               expect(
                 await page.locator("html[data-ipad-browser]:not([data-shell-keyboard])").count(),
               ).toBe(1);
-              const box = (await action.boundingBox())!;
-              await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-              await page.mouse.down();
-              await page.mouse.up();
+              await pressOriginalActionCenter(action);
               expect((await gateway.waitForRequest(method)).params).toMatchObject({
                 [isNew ? "message" : "question"]: draft,
               });

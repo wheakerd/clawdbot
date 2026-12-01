@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { devices, type Locator, type Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import { expect, it } from "vitest";
 import { finishElementAnimations } from "../test-helpers/animations.ts";
 import { takeControlUiScreenshotFrame } from "../test-helpers/control-ui-e2e-screenshot.ts";
@@ -150,30 +150,37 @@ async function exercisePhoneRecording(
         : undefined,
     );
   if (entry === "active") {
-    const abort = surface.getByRole("button", { name: "Stop generating", exact: true });
+    const abort = surface.locator(".chat-send-btn--stop");
+    const picker = surface.locator('button[aria-label="Microphone input"]');
     await abort.waitFor();
-    if (talkReady) {
-      await talk.waitFor();
-    } else {
-      expect(await talk.count()).toBe(0);
-      expect(
-        await surface.locator(".agent-chat__composer-actions .chat-send-btn:visible").count(),
-      ).toBe(1);
-    }
     const active = await sample("reply");
+    expect(await abort.getAttribute("aria-label")).toBe("Stop generating");
     expect(active.abort?.hit).toBe(true);
-    expect(active.mic).toBeNull();
+    expect(await mic.count()).toBe(0);
+    expect(await talk.count()).toBe(0);
+    expect(
+      await surface.locator(".agent-chat__composer-actions .chat-send-btn:visible").count(),
+    ).toBe(1);
+    const menuBox = (await picker.boundingBox())!;
+    expect(active.abort!.edge).toBeLessThan(menuBox.x);
     await abort.focus();
-    const talkNode = talkReady ? await talk.elementHandle() : null;
-    if (talkNode) {
-      expect(active.abort!.x).toBeLessThan(active.talk!.x);
-      expect(active.talk?.hit).toBe(true);
-      expect(active.talk!.right).toBeCloseTo(9, 0);
-      await page.keyboard.press("Tab");
-      expect(await isFocused(talk)).toBe(true);
-      await page.keyboard.press("Shift+Tab");
-      expect(await isFocused(abort)).toBe(true);
+    await page.keyboard.press("Tab");
+    expect(await isFocused(picker)).toBe(true);
+    await page.keyboard.press("Enter");
+    const startTalk = page.getByRole("menuitem", { name: "Tap to talk", exact: true });
+    if (talkReady) {
+      await startTalk.waitFor();
+      await page.screenshot({
+        path: suite.artifactDir + "/reply-menu.png",
+        animations: "disabled",
+      });
+    } else {
+      expect(await startTalk.count()).toBe(0);
     }
+    await page.keyboard.press("Escape");
+    expect(await isFocused(picker)).toBe(true);
+    await page.keyboard.press("Shift+Tab");
+    expect(await isFocused(abort)).toBe(true);
     await gateway.deferNext("chat.abort");
     await page.keyboard.press("Enter");
     await gateway.waitForRequest("chat.abort");
@@ -181,10 +188,8 @@ async function exercisePhoneRecording(
     expect(await gateway.getRequests("talk.session.create")).toHaveLength(0);
     expect(await gateway.getRequests("talk.client.create")).toHaveLength(0);
     expect(await gateway.getRequests("chat.send")).toHaveLength(0);
-    if (talkNode) {
-      await talk.focus();
-      expect(await isFocused(talk)).toBe(true);
-    }
+    await picker.focus();
+    const pickerNode = (await picker.elementHandle())!;
     await gateway.resolveDeferred("chat.abort");
     await gateway.emitGatewayEvent("chat", {
       runId: "review-run",
@@ -192,14 +197,12 @@ async function exercisePhoneRecording(
       state: "aborted",
     });
     await mic.waitFor();
-    if (talkNode) {
-      expect(
-        await talkNode.evaluate((node) => ({
-          connected: node.isConnected,
-          focused: node === document.activeElement,
-          active: document.activeElement?.getAttribute("aria-label"),
-        })),
-      ).toMatchObject({ connected: true, focused: true });
+    expect(
+      await pickerNode.evaluate((node) => node.isConnected && node === document.activeElement),
+    ).toBe(true);
+    if (talkReady) {
+      await page.keyboard.press("Tab");
+      expect(await isFocused(talk)).toBe(true);
       await page.keyboard.press("Enter");
       await gateway.waitForRequest("talk.client.create");
     }
@@ -219,7 +222,7 @@ async function exercisePhoneRecording(
       await textarea.focus();
     }
   }
-  await talk.waitFor();
+  await (entry === "draft" ? surface.locator(".chat-send-btn--send") : talk).waitFor();
   await surface.evaluate(finishElementAnimations);
   expect(await isFocused(textarea)).toBe(entry === "draft" && !safari);
   const idle = await sample("idle");
@@ -350,22 +353,13 @@ suite.define(() => {
     (route, desktopIdentity, width?: number) =>
       suite.withPage(
         {
-          ...devices["iPhone 13"],
+          ...phone,
           ...(width ? { viewport: { width, height: 874 } } : {}),
-          deviceScaleFactor: 1,
-          colorScheme: "dark",
-          ...(desktopIdentity
-            ? {
-                userAgent: desktopSafari,
-              }
-            : {}),
+          ...(desktopIdentity ? { userAgent: desktopSafari } : {}),
         },
         async ({ page }) => {
           if (desktopIdentity) {
-            await page.addInitScript(() => {
-              Object.defineProperty(navigator, "platform", { get: () => "MacIntel" });
-              Object.defineProperty(navigator, "maxTouchPoints", { get: () => 5 });
-            });
+            await emulateDesktopSafariTouch(page);
           }
           const { gateway, textarea, admit, emit, close } = await openDictation(page, { route });
           const draft = "Review the sample notes.\nKeep the agenda short.\nList the next steps.";
@@ -379,10 +373,8 @@ suite.define(() => {
           const mic = button(page, route === "new" ? "Dictate" : "Dictation", true);
           const send = surface.getByRole("button", { name: "Send", exact: true });
           await mic.waitFor();
-          const footerPadding = () =>
-            surface
-              .locator(".agent-chat__composer-footer")
-              .evaluate((el) => getComputedStyle(el).padding);
+          const footer = surface.locator(".agent-chat__composer-footer");
+          const footerPadding = () => footer.evaluate((el) => getComputedStyle(el).padding);
           const idlePadding = await footerPadding();
           await mic.tap();
           await admit();
@@ -390,7 +382,6 @@ suite.define(() => {
           await expect.poll(() => textarea.inputValue()).toContain("Use fictional names.");
           const wave = surface.locator('.agent-chat__voice-activity[data-status="listening"]');
           const stop = surface.getByRole("button", { name: "Stop and keep text", exact: true });
-          await wave.waitFor();
           await setPhoneProofMeter(page);
           await wave.locator("canvas[data-ready]").waitFor();
           await stop.waitFor();
@@ -401,10 +392,7 @@ suite.define(() => {
             suite.artifactDir,
             route + "-" + (width ?? 390) + (desktopIdentity ? "-ipad" : "-phone"),
           );
-          const physicalRight = () =>
-            surface
-              .locator(".agent-chat__composer-footer")
-              .evaluate((el) => getComputedStyle(el).paddingRight);
+          const physicalRight = () => footer.evaluate((el) => getComputedStyle(el).paddingRight);
           expect(await physicalRight()).toBe("8px");
           await textarea.focus();
           expect(await physicalRight()).toBe(desktopIdentity ? "42px" : "8px");
@@ -747,16 +735,13 @@ suite.define(() => {
           deferredMethods: ["talk.session.create", "talk.session.close"],
         });
         await textarea.fill(isNew ? "keep draft" : "ship it");
-        if (isNew) {
-          await button(page, "Dictate", true).click();
-          await admit();
-        } else {
+        if (!isNew) {
           await textarea.evaluate((element: HTMLTextAreaElement) =>
             element.setSelectionRange(5, 5),
           );
-          await button(page, "Dictation", true).click();
-          await admit();
         }
+        await button(page, isNew ? "Dictate" : "Dictation", true).click();
+        await admit();
         await button(page, "Stop and keep text").click();
         await gateway.waitForRequest("talk.session.close");
         if (editedDraft) {
@@ -770,14 +755,12 @@ suite.define(() => {
           await emit(text, true);
         }
         await close();
-        if (!isNew) {
-          await captureComposer(page, "dictation-late-finals.png");
-        }
         await expectDraft(textarea, expected);
         expect(await gateway.getRequests(isNew ? "sessions.create" : "chat.send")).toHaveLength(0);
-        if (isNew) {
-          await captureComposer(page, "dictation-new-session-late-finals.png");
-        }
+        await captureComposer(
+          page,
+          isNew ? "dictation-new-session-late-finals.png" : "dictation-late-finals.png",
+        );
       }),
   );
 

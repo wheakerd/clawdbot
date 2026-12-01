@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { devices, type Locator, type Page, webkit } from "playwright";
+import { expect } from "vitest";
 import { takeControlUiScreenshotFrame } from "../test-helpers/control-ui-e2e-screenshot.ts";
 
 export async function withWebKitPhone(
@@ -42,6 +43,12 @@ export async function withWebKitPhone(
   }
 }
 
+export async function pressOriginalActionCenter(action: Locator) {
+  await action.click({ trial: true });
+  const { x, y, width, height } = (await action.boundingBox())!;
+  await action.page().mouse.click(x + width / 2, y + height / 2);
+}
+
 export const desktopSafari =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 
@@ -62,10 +69,10 @@ export async function samplePhoneDictation(
     const composer = element.getBoundingClientRect();
     const rect = (selector: string) => {
       const node = element.querySelector<HTMLElement>(selector);
-      if (!node?.getBoundingClientRect().width) {
+      const box = node?.getBoundingClientRect();
+      if (!node || !box?.width) {
         return null;
       }
-      const box = node.getBoundingClientRect();
       const x = box.x + box.width / 2;
       const y = box.y + box.height / 2;
       return {

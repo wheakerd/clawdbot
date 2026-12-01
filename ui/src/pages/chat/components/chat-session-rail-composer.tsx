@@ -4,7 +4,7 @@ import type { ChatSendShortcut } from "../../../app/settings.ts";
 import { Icon } from "../../../components/solid/icon.tsx";
 import { registerChatSessionOptionalEnglish } from "../../../i18n/locales/en-chat-session-optional.ts";
 import { isMobileBrowserPlatform, keepMobileReturnNative } from "../../../lib/browser-platform.ts";
-import { preserveIPadComposerActionTarget } from "../../../lib/composer-input.ts";
+import { preserveComposerActionTarget } from "../../../lib/composer-input.ts";
 import {
   clearCompositionEnd,
   isComposingKeyboardEvent,
@@ -284,7 +284,7 @@ export function SessionRailComposer(props: {
           </span>
         </label>
       </div>
-      <div class="agent-chat__composer-footer">
+      <div class="agent-chat__composer-footer" onMouseDown={preserveComposerActionTarget}>
         <div class="agent-chat__composer-lead">
           <ChatComposerPlusMenu
             menu={{
@@ -310,10 +310,7 @@ export function SessionRailComposer(props: {
             )}
           </Show>
           <ComposerDictationStatus readDictation={() => dictation.read().dictation} />
-          <div
-            class="agent-chat__composer-actions"
-            onMouseDown={(event) => preserveIPadComposerActionTarget(event, textarea)}
-          >
+          <div class="agent-chat__composer-actions">
             {/* Preparing dictation starts capability reads and follows the settled rail. */}
             <Show when={settled()}>
               <DirectDictationView

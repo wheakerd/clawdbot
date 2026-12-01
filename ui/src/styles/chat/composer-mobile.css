@@ -14,7 +14,6 @@
 [data-mobile-composer] {
   --chat-composer-bottom-gap: 10px;
   --chat-composer-top-margin: 0px;
-  --chat-mobile-resting-inset: 8px;
 
   gap: 6px;
   /* The app already consumes safe area, including keyboard dismissal. */
@@ -108,7 +107,7 @@
     align-content: start;
     align-items: center;
     gap: 0 2px;
-    padding: 7px var(--chat-mobile-resting-inset);
+    padding: 7px var(--chat-mobile-inset, 8px);
     border-radius: calc(28px * var(--openclaw-corner-radius-scale));
   }
 
@@ -125,7 +124,7 @@
   }
 
   .agent-chat__composer-lede > .composer-context-strip {
-    margin-inline: calc(-1 * var(--chat-mobile-resting-inset));
+    margin-inline: calc(-1 * var(--chat-mobile-inset, 8px));
     margin-block-end: 6px;
   }
 
@@ -136,17 +135,9 @@
   /* The rail already carries the editor inset and remove-target slop; cancel
    the one-line row padding so the chips sit where editing places them. */
   .agent-chat__composer-lede > .chat-attachments-preview {
-    width: calc(100% + 2 * var(--chat-mobile-resting-inset));
+    width: calc(100% + 2 * var(--chat-mobile-inset, 8px));
     max-width: none;
-    margin: calc(-7px - var(--chat-attachment-hit-slop)) calc(-1 * var(--chat-mobile-resting-inset))
-      0;
-  }
-}
-
-/* Keep both phone layouts on the editing footer’s narrow inset. */
-@container chat-composer (max-width: 320px) {
-  [data-mobile-composer] .agent-chat__input {
-    --chat-mobile-resting-inset: 4px;
+    margin: calc(-7px - var(--chat-attachment-hit-slop)) calc(-1 * var(--chat-mobile-inset, 8px)) 0;
   }
 }
 

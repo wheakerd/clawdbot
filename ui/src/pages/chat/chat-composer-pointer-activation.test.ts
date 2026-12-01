@@ -46,7 +46,10 @@ function editable(initial: string, trackTyping = false) {
     onTypingChange,
   };
 }
-afterEach(() => resetComposerFixture());
+afterEach(() => {
+  document.documentElement.removeAttribute("data-ipad-browser");
+  resetComposerFixture();
+});
 
 it("does not steal focus when a menu replaces the clicked content", () => {
   const { container, input } = mount({ draft: "Keep this draft" });
@@ -62,7 +65,8 @@ it("does not steal focus when a menu replaces the clicked content", () => {
   expect(document.activeElement).toBe(input);
 });
 
-it("preserves only its own textarea focus during primary pointer actions", () => {
+it("keeps iPad composer actions in place until click without cancelling pointerdown", () => {
+  document.documentElement.setAttribute("data-ipad-browser", "");
   const send = mount({ canAbort: true, draft: "Follow up", onAbort: vi.fn(), onSend: vi.fn() });
   send.input.focus();
   // Cancelling pointerdown can prevent the compatibility click on WebKit touch.

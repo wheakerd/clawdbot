@@ -3,6 +3,7 @@ import { controlUiSessionUrl, installMockGateway } from "../test-helpers/control
 import {
   desktopSafari,
   emulateDesktopSafariTouch,
+  pressOriginalActionCenter,
 } from "./browser-dictation-phone-proof.test-support.ts";
 import {
   foregroundKey,
@@ -25,7 +26,7 @@ suite.define(() => {
       { viewport: { width: 900, height: 1000 }, hasTouch: true, userAgent: desktopSafari },
       async ({ page }) => {
         await emulateDesktopSafariTouch(page);
-        await installMockGateway(page, scenario());
+        const gateway = await installMockGateway(page, scenario());
         await page.goto(controlUiSessionUrl(suite.server.baseUrl, foregroundKey));
         await page.locator(".agent-chat__composer-combobox textarea:visible").waitFor();
         await page.keyboard.press("Meta+K");
@@ -44,6 +45,15 @@ suite.define(() => {
         await expect.poll(right).toBeGreaterThanOrEqual(36);
         await input.blur();
         await expect.poll(right).toBeLessThan(16);
+        await page.evaluate(() => (document.documentElement.dir = "ltr"));
+        const draft = "Review the agenda in the background.";
+        await input.fill(draft);
+        await expect.poll(right).toBeGreaterThanOrEqual(36);
+        await pressOriginalActionCenter(palette.locator(".cmd-palette__create"));
+        expect((await gateway.waitForRequest("sessions.create")).params).toMatchObject({
+          message: draft,
+        });
+        expect(await gateway.getRequests("sessions.create")).toHaveLength(1);
       },
     );
   });

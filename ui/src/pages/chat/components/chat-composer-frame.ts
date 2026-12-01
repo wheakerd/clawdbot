@@ -584,13 +584,6 @@ export function createChatComposerContext(
     readDictation: dictation ? () => dictation : undefined,
     talkReady: devicePicker.realtimeStatus === "ready",
     onDirectDictationStart: handleDictationStart,
-    onPrimaryActionMouseDown: (event: MouseEvent) => {
-      // Keep the action under the finger until click. Cancelling touch
-      // pointerdown instead can suppress the click in WebKit.
-      if (composerInput.composerInputHasFocus(state.composerTextarea)) {
-        event.preventDefault();
-      }
-    },
   };
   const clearSlashMenu =
     props.modelSwitching && state.slashMenu.state.slashMenuCommand?.key === "think";
