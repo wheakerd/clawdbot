@@ -64,6 +64,22 @@ export function focusComposerInput(
 export function composerInputHasFocus(input: HTMLTextAreaElement | null | undefined) {
   return Boolean(input && composerInputElement(input).contains(input.ownerDocument.activeElement));
 }
+export function preserveIPadComposerActionTarget(
+  event: MouseEvent,
+  input: HTMLTextAreaElement | null | undefined,
+) {
+  // Blurring on press collapses the physical-right inset before release.
+  // Do not cancel pointerdown, which can suppress WebKit’s touch click.
+  if (
+    event.button === 0 &&
+    input?.ownerDocument.documentElement.hasAttribute("data-ipad-browser") &&
+    event.target instanceof Element &&
+    event.target.closest(".chat-send-btn") &&
+    composerInputHasFocus(input)
+  ) {
+    event.preventDefault();
+  }
+}
 export function selectComposerInput(
   input: HTMLTextAreaElement | null | undefined,
   start: number,

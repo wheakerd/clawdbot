@@ -3,6 +3,7 @@ import { Icon } from "../../components/solid/icon.tsx";
 import { ShortcutHint } from "../../components/solid/kbd.tsx";
 import { registerNewSessionSetupEnglish } from "../../i18n/locales/en-new-session-setup.ts";
 import { isMobileBrowserPlatform } from "../../lib/browser-platform.ts";
+import { preserveIPadComposerActionTarget } from "../../lib/composer-input.ts";
 import { KEYBOARD_SHORTCUT_COMBOS } from "../../lib/keyboard-shortcut-contract.ts";
 import { t } from "../../lib/reactive/i18n.ts";
 import type { SessionToolOverrides } from "../../lib/sessions/patch.ts";
@@ -70,6 +71,7 @@ export function StartControl(props: {
   };
   onSubmit: () => void;
 }) {
+  const textarea = useContext(NewSessionComposerTextareaContext);
   const label = () =>
     props.options.submitting
       ? t("newSession.starting")
@@ -129,6 +131,7 @@ export function StartControl(props: {
         aria-disabled={props.options.canSubmit ? "false" : "true"}
         aria-busy={busy() ? "true" : "false"}
         aria-label={label()}
+        onMouseDown={(event) => preserveIPadComposerActionTarget(event, textarea.getTextarea())}
         onClick={() => props.onSubmit()}
       >
         <Icon

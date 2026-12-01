@@ -6,6 +6,7 @@ import {
   waitForControlUiFrameLayout,
 } from "../test-helpers/control-ui-e2e-screenshot.ts";
 import { installMockGateway } from "../test-helpers/control-ui-e2e.ts";
+import { openChatSidePanelType } from "./chat-side-panel.test-support.ts";
 import { createControlUiE2eSuite } from "./control-ui-e2e-suite.test-support.ts";
 
 const suite = createControlUiE2eSuite({
@@ -131,13 +132,42 @@ suite.define(() => {
               await send.click({ trial: true });
             }
           }
-          if (touch > 0) {
-            await send.tap();
-          } else {
-            await send.click();
-          }
+          await (touch > 0 ? send.tap() : send.click());
           await gateway.waitForRequest("chat.send");
           expect(await gateway.getRequests("chat.send")).toHaveLength(1);
+          if (label === "desktop-mode-ipad") {
+            await page.setViewportSize({ width: 1200, height: 900 });
+            for (const route of ["new", "chat"]) {
+              const isNew = route === "new";
+              await page.goto(suite.server.baseUrl + route);
+              if (!isNew) {
+                await openChatSidePanelType(page, "Side chat");
+              }
+              const editor = isNew
+                ? page.locator(".new-session-page__message")
+                : page.getByRole("textbox", { name: "Ask in side chat" });
+              const action = page.getByRole("button", {
+                name: isNew ? "Start session" : "Ask",
+                exact: true,
+              });
+              const method = isNew ? "sessions.create" : "sessions.companion.ask";
+              const draft = "Review the next step.";
+              await editor.fill(draft);
+              await expect.poll(() => action.isEnabled()).toBe(true);
+              expect(await editor.evaluate((el) => el === document.activeElement)).toBe(true);
+              expect(
+                await page.locator("html[data-ipad-browser]:not([data-shell-keyboard])").count(),
+              ).toBe(1);
+              const box = (await action.boundingBox())!;
+              await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+              await page.mouse.down();
+              await page.mouse.up();
+              expect((await gateway.waitForRequest(method)).params).toMatchObject({
+                [isNew ? "message" : "question"]: draft,
+              });
+              expect(await gateway.getRequests(method)).toHaveLength(1);
+            }
+          }
         },
       );
     },
