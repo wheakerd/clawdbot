@@ -3,6 +3,65 @@
   display: contents;
 }
 
+/* Keep the action row at the same inset as the compact grid. Do not reset
+   inline padding: expanded iPads reserve room for the keyboard accessory. */
+.agent-chat__composer-shell[data-mobile-composer="true"]
+  .agent-chat__input--chat
+  .agent-chat__composer-footer {
+  padding-block-end: 7px;
+}
+
+/* The compact grid already places the status above the action row. Editing
+   uses a flex footer; give it the same two rows while recording. */
+.agent-chat__composer-shell[data-mobile-composer="true"]:not([data-composer-resting="true"])
+  .agent-chat__input--dictating
+  .agent-chat__composer-trail {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.agent-chat__composer-shell[data-mobile-composer="true"]
+  .agent-chat__input--chat
+  .agent-chat__composer-trail,
+.agent-chat__composer-shell[data-mobile-composer="true"]
+  .agent-chat__input--chat
+  .agent-chat__composer-actions {
+  align-self: end;
+}
+
+.agent-chat__composer-shell[data-mobile-composer="true"]
+  .agent-chat__input--chat
+  .chat-talk-control
+  .chat-send-btn--voice,
+.agent-chat__composer-shell[data-mobile-composer="true"]
+  .agent-chat__input--chat
+  .chat-talk-control
+  .chat-send-btn--dictating,
+.agent-chat__composer-shell[data-mobile-composer="true"]
+  .agent-chat__input--chat
+  .chat-send-btn.chat-send-btn--stop {
+  width: var(--chat-composer-send-size);
+  min-width: var(--chat-composer-send-size);
+  height: var(--chat-composer-send-size);
+}
+
+/* Keep one Talk button (and its focus) across reply state changes. */
+.agent-chat__composer-shell[data-mobile-composer="true"] .chat-talk-control--leading {
+  order: -1;
+}
+
+/* When there is nothing to send, Talk takes the trailing action's space and
+   Stop generating takes the microphone's. No empty Send slot is needed. */
+.agent-chat__composer-shell[data-mobile-composer="true"]
+  .chat-send-btn--talk-idle.chat-talk-control--trailing {
+  width: var(--chat-composer-send-size);
+  min-width: var(--chat-composer-send-size);
+  height: var(--chat-composer-send-size);
+  margin-inline-start: var(--chat-mobile-row-action-gap, 0px);
+}
+
 /* Native mobile presentation is supplied by the pane, independently of width. */
 .agent-chat__composer-shell[data-mobile-composer="true"] {
   --chat-composer-bottom-gap: 10px;
@@ -98,6 +157,7 @@
     --chat-composer-control-size: 32px;
     --chat-composer-chip-height: 32px;
     --chat-composer-send-size: 36px;
+    --chat-mobile-resting-inset: 8px;
 
     display: grid;
     grid-template-columns: 32px minmax(0, 1fr) auto;
@@ -105,7 +165,7 @@
     align-content: start;
     align-items: center;
     gap: 0 2px;
-    padding: 7px 8px;
+    padding: 7px var(--chat-mobile-resting-inset);
     border-radius: calc(28px * var(--openclaw-corner-radius-scale));
   }
 
@@ -122,7 +182,7 @@
   }
 
   .agent-chat__composer-lede > .composer-context-strip {
-    margin-inline: -8px;
+    margin-inline: calc(-1 * var(--chat-mobile-resting-inset));
     margin-block-end: 6px;
   }
 
@@ -133,9 +193,19 @@
   /* The rail already carries the editor inset and remove-target slop; cancel
    the one-line row padding so the chips sit where editing places them. */
   .agent-chat__composer-lede > .chat-attachments-preview {
-    width: calc(100% + 16px);
+    width: calc(100% + 2 * var(--chat-mobile-resting-inset));
     max-width: none;
-    margin: calc(-7px - var(--chat-attachment-hit-slop)) -8px 0;
+    margin: calc(-7px - var(--chat-attachment-hit-slop)) calc(-1 * var(--chat-mobile-resting-inset))
+      0;
+  }
+}
+
+/* Match the editing footer at the narrow composer breakpoint without touching
+   the expanded iPad keyboard-accessory padding. */
+@container chat-composer (max-width: 320px) {
+  .agent-chat__composer-shell[data-mobile-composer="true"][data-composer-resting="true"]
+    .agent-chat__input--chat {
+    --chat-mobile-resting-inset: 4px;
   }
 }
 

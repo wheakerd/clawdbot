@@ -1,10 +1,10 @@
-import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { devices, type Locator, type Page } from "playwright";
+import { fileURLToPath } from "node:url";
+import { devices, webkit, type Locator, type Page } from "playwright";
 import { expect, it } from "vitest";
 import { finishElementAnimations } from "../test-helpers/animations.ts";
-import { takeControlUiScreenshotFrame } from "../test-helpers/control-ui-e2e-screenshot.ts";
 import { installMockGateway } from "../test-helpers/control-ui-e2e.ts";
+import { samplePhoneDictation } from "./browser-dictation-phone-proof.test-support.ts";
 import {
   captureComposerProof,
   installTalkBrowserFixtures,
@@ -47,9 +47,11 @@ async function openDictation(
   page: Page,
   {
     route = "chat",
+    baseUrl = suite.server.baseUrl,
     ...options
   }: Parameters<typeof installMockGateway>[1] & {
     route?: "chat" | "new";
+    baseUrl?: string;
   } = {},
 ) {
   const gateway = await installMockGateway(page, {
@@ -63,7 +65,7 @@ async function openDictation(
     methodResponses: { ...createDictationMethodResponses(), ...options.methodResponses },
   });
   await installTalkBrowserFixtures(page);
-  await page.goto(`${suite.server.baseUrl}${route}`);
+  await page.goto(`${baseUrl}${route}`);
   return {
     gateway,
     textarea: page.locator(
@@ -107,7 +109,207 @@ const expectDraft = async (textarea: Locator, value: string) => {
   await expect.poll(() => textarea.inputValue()).toBe(value);
 };
 
+const phone = {
+  ...devices["iPhone 13"],
+  viewport: { width: 390, height: 844 },
+  deviceScaleFactor: 1,
+  colorScheme: "dark" as const,
+};
+
+async function exercisePhoneRecording(
+  page: Page,
+  entry: "empty" | "draft" | "active",
+  baseUrl?: string,
+  variant?: "narrow" | "ipad",
+) {
+  const { gateway, textarea, admit, emit, close } = await openDictation(page, {
+    baseUrl,
+    historyMessages: [TALK_READY_HISTORY_MESSAGE],
+    ...(entry === "active"
+      ? {
+          sessionInfo: { key: "agent:main:main", activeRunIds: ["review-run"], hasActiveRun: true },
+          inFlightRun: { runId: "review-run", text: "Reviewing the sample notes." },
+        }
+      : {}),
+    methodResponses: { "talk.catalog": catalog(true, true) },
+  });
+  const shell = page.locator('.agent-chat__composer-shell[data-mobile-composer="true"]');
+  const surface = shell.locator(".agent-chat__input--chat");
+  const mic = surface.getByRole("button", { name: "Dictation", exact: true });
+  const stop = surface.getByRole("button", { name: "Stop and keep text", exact: true });
+  const attachment = surface.locator(".chat-attachments-preview");
+  const initial = entry === "draft" ? "Review the agenda." : "";
+  const talk = surface.locator(".chat-send-btn--talk-idle");
+  await page.getByText(TALK_READY_HISTORY_MESSAGE.content, { exact: true }).waitFor();
+  const sample = (stage: string) =>
+    samplePhoneDictation(page, surface, suite.artifactDir, variant ?? entry, stage);
+  if (entry === "active") {
+    await talk.waitFor();
+    const abort = surface.getByRole("button", { name: /^Stop(?: generating)?$/ });
+    await abort.waitFor();
+    const active = await sample("reply");
+    await abort.tap();
+    await gateway.waitForRequest("chat.abort");
+    expect(await gateway.getRequests("chat.abort")).toHaveLength(1);
+    expect(await gateway.getRequests("talk.session.create")).toHaveLength(0);
+    expect(await gateway.getRequests("talk.client.create")).toHaveLength(0);
+    expect(await gateway.getRequests("chat.send")).toHaveLength(0);
+    await talk.tap();
+    await gateway.waitForRequest("talk.client.create");
+    expect(active.abort?.hit).toBe(true);
+    expect(active.mic).toBeNull();
+    expect(active.abort!.x).toBeLessThan(active.talk!.x);
+    expect(active.talk?.hit).toBe(true);
+    expect(active.talk!.right).toBeCloseTo(9, 0);
+    return;
+  }
+  await mic.waitFor();
+  if (entry === "draft") {
+    await textarea.tap();
+    await textarea.fill(initial);
+    await surface
+      .locator(".agent-chat__file-input")
+      .setInputFiles(fileURLToPath(new URL("../../public/favicon-32.png", import.meta.url)));
+    await attachment.waitFor();
+    await textarea.focus();
+  }
+  await talk.waitFor();
+  await surface.evaluate(finishElementAnimations);
+  expect(await isFocused(textarea)).toBe(entry === "draft");
+  const idle = await sample("idle");
+  await page.evaluate(() => {
+    const fixture = (window as Window & { openclawTalkE2eState?: { meterLevel: number } })
+      .openclawTalkE2eState;
+    if (!fixture) {
+      throw new Error("Talk media fixture was not installed");
+    }
+    fixture.meterLevel = 0.16;
+  });
+  await mic.tap();
+  await admit();
+  const wave = surface.locator('.agent-chat__voice-activity[data-status="listening"]');
+  await wave.locator("canvas[data-ready]").waitFor({ timeout: 5_000 });
+  const recording = await sample("recording");
+  await emit("Check the dates.");
+  const draft = initial ? `${initial} Check the dates.` : "Check the dates.";
+  await expectDraft(textarea, draft);
+  const transcript = await sample("transcript");
+  expect(idle.resting === "single-line").toBe(entry === "empty");
+  for (const stage of [recording, transcript]) {
+    expect.soft(stage.ipad).toBe(variant === "ipad");
+    expect.soft(stage.mic?.hit).toBe(true);
+    expect.soft(stage.send?.hit).toBe(true);
+    expect.soft(stage.mic!.x).toBeCloseTo(idle.mic!.x, 0);
+    expect.soft(stage.mic!.y).toBeCloseTo(idle.mic!.y, 0);
+    expect.soft(stage.send!.y).toBeCloseTo(idle.send!.y, 0);
+    if (variant === "ipad") {
+      expect.soft(stage.send!.right).toBeGreaterThanOrEqual(36);
+      expect.soft(stage.send!.right).toBeCloseTo(idle.send!.right, 0);
+    } else {
+      expect.soft(stage.send!.right).toBeCloseTo(variant === "narrow" ? 5 : 9, 0);
+    }
+    expect.soft(stage.wave!.end).toBeLessThanOrEqual(stage.mic!.top);
+  }
+  if (variant === "ipad") {
+    await surface.getByRole("button", { name: "Send", exact: true }).tap();
+  } else {
+    await stop.tap();
+  }
+  await gateway.waitForRequest("talk.session.close");
+  await close();
+  if (variant !== "ipad") {
+    await mic.waitFor();
+    await expectDraft(textarea, draft);
+    expect(await gateway.getRequests("chat.send")).toHaveLength(0);
+    if (entry === "draft") {
+      expect(await attachment.isVisible()).toBe(true);
+    }
+    await surface.getByRole("button", { name: "Send message", exact: true }).tap();
+  }
+  const request = await gateway.waitForRequest("chat.send");
+  expect(request.params).toMatchObject({
+    message: draft,
+    ...(entry === "draft"
+      ? { attachments: [expect.objectContaining({ mimeType: "image/png" })] }
+      : {}),
+  });
+  await expectDraft(textarea, "");
+  expect(await gateway.getRequests("chat.send")).toHaveLength(1);
+  expect(await gateway.getRequests("chat.abort")).toHaveLength(0);
+}
+
 suite.define(() => {
+  it.each(["empty", "draft", "active"] as const)("keeps mobile chat controls stable: %s", (entry) =>
+    suite.withPage(phone, ({ page }) => exercisePhoneRecording(page, entry)),
+  );
+
+  it("keeps the compact and editing action inset equal on a narrow phone", () =>
+    suite.withPage({ ...phone, viewport: { width: 320, height: 760 } }, ({ page }) =>
+      exercisePhoneRecording(page, "empty", undefined, "narrow"),
+    ));
+
+  it("keeps existing-chat iPad accessory clearance when tapping Send during dictation", () =>
+    suite.withPage(
+      {
+        ...phone,
+        viewport: { width: 520, height: 900 },
+        userAgent:
+          "Mozilla/5.0 (iPad; CPU OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+      },
+      async ({ page }) => {
+        await page.addInitScript(() => {
+          Object.defineProperty(navigator, "platform", { value: "iPad" });
+        });
+        await exercisePhoneRecording(page, "draft", undefined, "ipad");
+      },
+    ));
+
+  it
+    .skipIf(process.env.OPENCLAW_CAPTURE_UI_PROOF !== "1")
+    .each(["empty", "draft", "active"] as const)(
+    "keeps mobile chat controls stable in WebKit: %s",
+    async (entry) => {
+      // WebKit’s ephemeral context cannot store attachment blobs in IndexedDB.
+      const context = await webkit.launchPersistentContext("", {
+        ...phone,
+        serviceWorkers: "block",
+      });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(8_000);
+        page.on("pageerror", (error) => console.error("WebKit page error", error.message));
+        try {
+          // Serve the same built product fixture offline in WebKit. The mock
+          // Gateway takes precedence for its bootstrap URL; no browser egress.
+          const fixtureOrigin = "http://localhost:8812";
+          await page.route(/^https?:/, async (route) => {
+            const url = new URL(route.request().url());
+            if (url.origin !== fixtureOrigin || route.request().method() !== "GET") {
+              await route.abort();
+              return;
+            }
+            const ownedUrl = new URL(suite.server.baseUrl);
+            ownedUrl.pathname = url.pathname;
+            ownedUrl.search = url.search;
+            const asset = await fetch(ownedUrl, { redirect: "error" });
+            await route.fulfill({
+              status: asset.status,
+              contentType: asset.headers.get("content-type") ?? undefined,
+              body: Buffer.from(await asset.arrayBuffer()),
+            });
+          });
+          await exercisePhoneRecording(page, entry, fixtureOrigin + "/");
+        } catch (error) {
+          await page.screenshot({
+            path: path.join(suite.artifactDir, `webkit-${entry}-diagnostic.png`),
+          });
+          throw error;
+        }
+      } finally {
+        await context.close();
+      }
+    },
+  );
   it.each([
     ["new", false],
     ["new", true],
@@ -225,7 +427,11 @@ suite.define(() => {
             expect(Math.min(action.width, action.height)).toBeGreaterThanOrEqual(36);
             expect(action.bottom).toBeGreaterThan(0);
           }
-          expect(geometry.wave.x + geometry.wave.width).toBeLessThanOrEqual(geometry.stop.x);
+          if (route === "new") {
+            expect(geometry.wave.x + geometry.wave.width).toBeLessThanOrEqual(geometry.stop.x);
+          } else {
+            expect(geometry.wave.y + geometry.wave.height).toBeLessThanOrEqual(geometry.stop.y);
+          }
           expect(geometry.stop.x + geometry.stop.width).toBeLessThanOrEqual(geometry.send.x);
           expect(geometry.keyboard).toBe(false);
           if (route === "new") {
@@ -233,7 +439,7 @@ suite.define(() => {
             expect(geometry.stop.bottom).toBeCloseTo(geometry.send.bottom, 0);
             expect(geometry.send.bottom).toBeGreaterThan(4);
           } else {
-            expect(geometry.send).toMatchObject({ right: 9, bottom: 1 });
+            expect(geometry.send).toMatchObject({ right: 9, bottom: 8 });
           }
         },
       ),
@@ -385,7 +591,9 @@ suite.define(() => {
             },
           });
           const microphone = button(page, "Dictation", true);
-          await button(page, "Stop", true).waitFor();
+          await button(page, "Stop generating", true).waitFor();
+          await textarea.fill("Also:");
+          const dictatedDraft = "Also: Please check the tests too.";
           await page
             .locator('[data-chat-talk-capability="dictation"]')
             .waitFor({ state: "detached" });
@@ -404,7 +612,7 @@ suite.define(() => {
           await microphone.click();
           await admit();
           await emit("Please check the tests too.");
-          await expectDraft(textarea, "Please check the tests too.");
+          await expectDraft(textarea, dictatedDraft);
           expect(await gateway.getRequests("chat.send")).toHaveLength(0);
           if (waitForCompletion) {
             await gateway.emitChatFinal({
@@ -456,7 +664,7 @@ suite.define(() => {
             await button(page, "Stop and keep text", true).click();
             await gateway.waitForRequest("talk.session.close");
             await close();
-            await expectDraft(textarea, "Please check the tests too.");
+            await expectDraft(textarea, dictatedDraft);
             await expect.poll(() => microphone.isVisible()).toBe(true);
             const microphoneColors = await microphone.evaluate((element) => ({
               button: getComputedStyle(element).color,
@@ -472,13 +680,10 @@ suite.define(() => {
             await close();
           }
           const request = await gateway.waitForRequest("chat.send");
-          expect(request.params).toMatchObject({ message: "Please check the tests too." });
+          expect(request.params).toMatchObject({ message: dictatedDraft });
           await expectDraft(textarea, "");
           // The local user bubble acknowledges Send before the held Gateway ACK.
-          await page
-            .locator(".chat-bubble")
-            .getByText("Please check the tests too.", { exact: true })
-            .waitFor();
+          await page.locator(".chat-bubble").getByText(dictatedDraft, { exact: true }).waitFor();
           await capture("dictation-send-pending");
           expect(await gateway.getRequests("chat.send")).toHaveLength(1);
           await gateway.resolveDeferred("chat.send");
