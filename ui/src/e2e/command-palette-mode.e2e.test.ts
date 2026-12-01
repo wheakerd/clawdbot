@@ -34,7 +34,8 @@ suite.define(() => {
         const input = palette.locator(".cmd-palette__input");
         await palette.getByRole("tab", { name: "Compose", exact: true }).click();
         const footer = palette.locator(".agent-chat__composer-footer");
-        const right = () => footer.evaluate((el) => parseFloat(getComputedStyle(el).paddingRight));
+        const right = () =>
+          footer.evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingRight));
         await footer.waitFor();
         await input.focus();
         expect(

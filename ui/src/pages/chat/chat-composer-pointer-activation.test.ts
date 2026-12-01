@@ -48,7 +48,7 @@ function editable(initial: string, trackTyping = false) {
 }
 afterEach(() => {
   document.documentElement.removeAttribute("data-ipad-browser");
-  resetComposerFixture();
+  return resetComposerFixture();
 });
 
 it("does not steal focus when a menu replaces the clicked content", () => {

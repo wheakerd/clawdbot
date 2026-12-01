@@ -172,8 +172,8 @@ export function renderComposerVoiceButtonSolid(props: ComposerVoiceButtonProps) 
       class={[
         "chat-talk-control",
         {
-          "chat-talk-control--holding": holding() || !!props.abortAction,
-          "chat-talk-control--abort": !!props.abortAction,
+          "chat-talk-control--holding": holding() || Boolean(props.abortAction),
+          "chat-talk-control--abort": Boolean(props.abortAction),
         },
       ]}
       style={microphoneHoverStyle}

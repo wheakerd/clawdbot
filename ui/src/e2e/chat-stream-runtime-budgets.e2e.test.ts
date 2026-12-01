@@ -724,6 +724,7 @@ suite.define(() => {
       const gateway = await installMockGateway(page, {
         historyMessages: buildLongTranscriptFixture(LONG_TRANSCRIPT_MESSAGE_COUNT),
         deferredMethods: ["models.list"],
+        methodResponses: { "talk.catalog": { realtime: { ready: false, providers: [] } } },
       });
       await page.goto(`${suite.server.baseUrl}chat`);
       await gateway.waitForRequest("sessions.messages.subscribe");
