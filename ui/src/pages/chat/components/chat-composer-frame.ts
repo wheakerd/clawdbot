@@ -584,12 +584,10 @@ export function createChatComposerContext(
     readDictation: dictation ? () => dictation : undefined,
     talkReady: devicePicker.realtimeStatus === "ready",
     onDirectDictationStart: handleDictationStart,
-    onPrimaryActionPointerDown: (event: PointerEvent) => {
-      // WebKit drops the click when a touch pointerdown is cancelled.
-      if (
-        event.pointerType !== "touch" &&
-        composerInput.composerInputHasFocus(state.composerTextarea)
-      ) {
+    onPrimaryActionMouseDown: (event: MouseEvent) => {
+      // Keep the action under the finger until click. Cancelling touch
+      // pointerdown instead can suppress the click in WebKit.
+      if (composerInput.composerInputHasFocus(state.composerTextarea)) {
         event.preventDefault();
       }
     },

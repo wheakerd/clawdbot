@@ -155,7 +155,7 @@ type ComposerVoiceButtonProps = {
   /** Dictation-only surfaces must not promise Talk. */
   idleLabel?: string;
   onDirectDictationStart?: () => void;
-  onPointerDown?: (event: PointerEvent) => void;
+  onMouseDown?: (event: MouseEvent) => void;
 };
 
 export function renderComposerVoiceButtonSolid(props: ComposerVoiceButtonProps) {
@@ -175,7 +175,7 @@ export function renderComposerVoiceButtonSolid(props: ComposerVoiceButtonProps) 
         <button
           class={["chat-send-btn", active() ? "chat-send-btn--dictating" : "chat-send-btn--voice"]}
           type="button"
-          ref={primaryPointerDownRef(() => props.onPointerDown)}
+          ref={primaryMouseDownRef(() => props.onMouseDown)}
           onClick={(event: MouseEvent) => {
             event.preventDefault();
             if (active()) {
@@ -206,15 +206,15 @@ export function renderComposerVoiceButtonSolid(props: ComposerVoiceButtonProps) 
   );
 }
 
-function primaryPointerDownRef(read: () => ((event: PointerEvent) => void) | undefined) {
+function primaryMouseDownRef(read: () => ((event: MouseEvent) => void) | undefined) {
   // Preserve input focus before native tooltip listeners run at the target.
-  return nativeListener("pointerdown", (event) => read()?.(event), true);
+  return nativeListener("mousedown", (event) => read()?.(event), true);
 }
 
 export function ComposerDictationSendAction(props: {
   readDictation: () => ComposerDictationOwner;
   onSend: (submissionAction?: Event) => void;
-  onPointerDown?: (event: PointerEvent) => void;
+  onMouseDown?: (event: MouseEvent) => void;
 }) {
   const finishAndSend = async (event: MouseEvent) => {
     const dictation = props.readDictation();
@@ -239,7 +239,7 @@ export function ComposerDictationSendAction(props: {
         <button
           class="chat-send-btn chat-send-btn--send chat-send-btn--dictation-commit"
           type="button"
-          ref={primaryPointerDownRef(() => props.onPointerDown)}
+          ref={primaryMouseDownRef(() => props.onMouseDown)}
           onClick={(event: MouseEvent) => void finishAndSend(event)}
           aria-disabled={props.readDictation().finalizing ? "true" : "false"}
           aria-label={t("chat.runControls.send")}
@@ -252,7 +252,7 @@ export function ComposerDictationSendAction(props: {
 }
 
 export function renderChatAbortActionSolid(
-  props: Pick<ChatRunControlsProps, "canAbort" | "onAbort" | "onPrimaryActionPointerDown"> & {
+  props: Pick<ChatRunControlsProps, "canAbort" | "onAbort" | "onPrimaryActionMouseDown"> & {
     inMicrophoneSlot?: boolean;
   },
 ) {
@@ -268,7 +268,7 @@ export function renderChatAbortActionSolid(
           <button
             class="chat-send-btn chat-send-btn--stop"
             type="button"
-            ref={primaryPointerDownRef(() => props.onPrimaryActionPointerDown)}
+            ref={primaryMouseDownRef(() => props.onPrimaryActionMouseDown)}
             onClick={() => props.onAbort?.()}
             disabled={!props.onAbort}
             aria-label={label()}
@@ -356,7 +356,7 @@ export function renderChatPrimaryActionsSolid(props: ChatRunControlsProps) {
       </Show>
       <button
         class={["chat-send-btn chat-send-btn--send", { "chat-send-btn--sending": props.sending }]}
-        ref={primaryPointerDownRef(() => props.onPrimaryActionPointerDown)}
+        ref={primaryMouseDownRef(() => props.onPrimaryActionMouseDown)}
         onClick={(event) => props.onSend(event)}
         disabled={!hasSendableContent()}
         aria-label={sendStatus() ?? description()}
@@ -393,7 +393,7 @@ export function renderChatPrimaryActionsSolid(props: ChatRunControlsProps) {
           <ComposerDictationSendAction
             readDictation={props.readDictation}
             onSend={props.onSend}
-            onPointerDown={(event) => props.onPrimaryActionPointerDown?.(event)}
+            onMouseDown={props.onPrimaryActionMouseDown}
           />
         ) : (
           <SendAction />
@@ -460,7 +460,7 @@ export function renderChatPrimaryActionsSolid(props: ChatRunControlsProps) {
             connected={props.connected}
             readDictation={props.readDictation}
             onDirectDictationStart={props.onDirectDictationStart}
-            onPointerDown={props.mobileComposer ? props.onPrimaryActionPointerDown : undefined}
+            onMouseDown={props.mobileComposer ? props.onPrimaryActionMouseDown : undefined}
             microphonePicker={microphonePicker}
             disabled={props.voiceActive || !props.readDictation}
           />

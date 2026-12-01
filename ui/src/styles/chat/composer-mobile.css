@@ -3,12 +3,19 @@
   display: contents;
 }
 
-/* Keep the action row at the same inset as the compact grid. Do not reset
-   inline padding: expanded iPads reserve room for the keyboard accessory. */
+/* Reserve space for the recording row, but keep the idle footer's height
+   unchanged when Dictation becomes available after session admission. */
 .agent-chat__composer-shell[data-mobile-composer="true"]
-  .agent-chat__input--chat
+  .agent-chat__input--dictating
   .agent-chat__composer-footer {
   padding-block-end: 7px;
+}
+
+.agent-chat__composer-shell[data-mobile-composer="true"]:not([data-composer-resting="true"])
+  .agent-chat__input--chat:not(.agent-chat__input--dictating)
+  .agent-chat__composer-actions:has(.chat-talk-control) {
+  position: relative;
+  inset-block-end: 7px;
 }
 
 /* The compact grid already places the status above the action row. Editing
@@ -66,6 +73,7 @@
 .agent-chat__composer-shell[data-mobile-composer="true"] {
   --chat-composer-bottom-gap: 10px;
   --chat-composer-top-margin: 0px;
+  --chat-mobile-resting-inset: 8px;
 
   gap: 6px;
   /* The app already consumes safe area, including keyboard dismissal. */
@@ -157,7 +165,6 @@
     --chat-composer-control-size: 32px;
     --chat-composer-chip-height: 32px;
     --chat-composer-send-size: 36px;
-    --chat-mobile-resting-inset: 8px;
 
     display: grid;
     grid-template-columns: 32px minmax(0, 1fr) auto;
@@ -200,11 +207,21 @@
   }
 }
 
-/* Match the editing footer at the narrow composer breakpoint without touching
-   the expanded iPad keyboard-accessory padding. */
+/* Without focus or a software keyboard, desktop Safari on a phone can be
+   mistaken for an iPad but has no accessory to clear. Keep the physical-right
+   gutter while the editor is focused, even without a viewport resize. */
+@container chat-composer (max-width: 480px) {
+  :root[data-ipad-browser]:not([data-shell-keyboard])
+    .agent-chat__composer-shell[data-mobile-composer="true"]
+    .agent-chat__input--chat:not(:has(.agent-chat__composer-input-row:focus-within))
+    .agent-chat__composer-footer {
+    padding-right: var(--chat-mobile-resting-inset);
+  }
+}
+
+/* Keep both phone layouts on the editing footer’s narrow inset. */
 @container chat-composer (max-width: 320px) {
-  .agent-chat__composer-shell[data-mobile-composer="true"][data-composer-resting="true"]
-    .agent-chat__input--chat {
+  .agent-chat__composer-shell[data-mobile-composer="true"] .agent-chat__input--chat {
     --chat-mobile-resting-inset: 4px;
   }
 }

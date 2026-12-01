@@ -1,10 +1,17 @@
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { devices, webkit, type Locator, type Page } from "playwright";
+import { devices, type Locator, type Page } from "playwright";
 import { expect, it } from "vitest";
 import { finishElementAnimations } from "../test-helpers/animations.ts";
+import { takeControlUiScreenshotFrame } from "../test-helpers/control-ui-e2e-screenshot.ts";
 import { installMockGateway } from "../test-helpers/control-ui-e2e.ts";
-import { samplePhoneDictation } from "./browser-dictation-phone-proof.test-support.ts";
+import {
+  assertSafariPhoneGap,
+  defineSafariPhoneGapCases,
+  samplePhoneDictation,
+  withWebKitPhone,
+} from "./browser-dictation-phone-proof.test-support.ts";
 import {
   captureComposerProof,
   installTalkBrowserFixtures,
@@ -121,6 +128,7 @@ async function exercisePhoneRecording(
   entry: "empty" | "draft" | "active",
   baseUrl?: string,
   variant?: "narrow" | "ipad",
+  safari?: { label: string; desktop: boolean; focused: boolean },
 ) {
   const { gateway, textarea, admit, emit, close } = await openDictation(page, {
     baseUrl,
@@ -142,7 +150,14 @@ async function exercisePhoneRecording(
   const talk = surface.locator(".chat-send-btn--talk-idle");
   await page.getByText(TALK_READY_HISTORY_MESSAGE.content, { exact: true }).waitFor();
   const sample = (stage: string) =>
-    samplePhoneDictation(page, surface, suite.artifactDir, variant ?? entry, stage);
+    samplePhoneDictation(
+      page,
+      surface,
+      suite.artifactDir,
+      safari?.label ?? variant ?? entry,
+      stage,
+      !safari || (safari.label === "desktop-safari-dismissed" && stage === "recording"),
+    );
   if (entry === "active") {
     await talk.waitFor();
     const abort = surface.getByRole("button", { name: /^Stop(?: generating)?$/ });
@@ -171,11 +186,15 @@ async function exercisePhoneRecording(
       .locator(".agent-chat__file-input")
       .setInputFiles(fileURLToPath(new URL("../../public/favicon-32.png", import.meta.url)));
     await attachment.waitFor();
-    await textarea.focus();
+    if (safari?.focused === false) {
+      await textarea.blur();
+    } else {
+      await textarea.focus();
+    }
   }
   await talk.waitFor();
   await surface.evaluate(finishElementAnimations);
-  expect(await isFocused(textarea)).toBe(entry === "draft");
+  expect(await isFocused(textarea)).toBe(entry === "draft" && safari?.focused !== false);
   const idle = await sample("idle");
   await page.evaluate(() => {
     const fixture = (window as Window & { openclawTalkE2eState?: { meterLevel: number } })
@@ -195,6 +214,18 @@ async function exercisePhoneRecording(
   await expectDraft(textarea, draft);
   const transcript = await sample("transcript");
   expect(idle.resting === "single-line").toBe(entry === "empty");
+  if (safari) {
+    await assertSafariPhoneGap({ idle, recording, transcript }, safari, entry, textarea, sample);
+    if (safari.desktop && safari.focused) {
+      await surface.getByRole("button", { name: "Send", exact: true }).tap();
+      await gateway.waitForRequest("talk.session.close");
+      await close();
+      const sent = await gateway.waitForRequest("chat.send");
+      expect(sent.params).toMatchObject({ message: draft });
+      expect(await gateway.getRequests("chat.send")).toHaveLength(1);
+    }
+    return;
+  }
   for (const stage of [recording, transcript]) {
     expect.soft(stage.ipad).toBe(variant === "ipad");
     expect.soft(stage.mic?.hit).toBe(true);
@@ -268,47 +299,18 @@ suite.define(() => {
     .skipIf(process.env.OPENCLAW_CAPTURE_UI_PROOF !== "1")
     .each(["empty", "draft", "active"] as const)(
     "keeps mobile chat controls stable in WebKit: %s",
-    async (entry) => {
-      // WebKit’s ephemeral context cannot store attachment blobs in IndexedDB.
-      const context = await webkit.launchPersistentContext("", {
-        ...phone,
-        serviceWorkers: "block",
-      });
-      try {
-        const page = await context.newPage();
-        page.setDefaultTimeout(8_000);
-        page.on("pageerror", (error) => console.error("WebKit page error", error.message));
-        try {
-          // Serve the same built product fixture offline in WebKit. The mock
-          // Gateway takes precedence for its bootstrap URL; no browser egress.
-          const fixtureOrigin = "http://localhost:8812";
-          await page.route(/^https?:/, async (route) => {
-            const url = new URL(route.request().url());
-            if (url.origin !== fixtureOrigin || route.request().method() !== "GET") {
-              await route.abort();
-              return;
-            }
-            const ownedUrl = new URL(suite.server.baseUrl);
-            ownedUrl.pathname = url.pathname;
-            ownedUrl.search = url.search;
-            const asset = await fetch(ownedUrl, { redirect: "error" });
-            await route.fulfill({
-              status: asset.status,
-              contentType: asset.headers.get("content-type") ?? undefined,
-              body: Buffer.from(await asset.arrayBuffer()),
-            });
-          });
-          await exercisePhoneRecording(page, entry, fixtureOrigin + "/");
-        } catch (error) {
-          await page.screenshot({
-            path: path.join(suite.artifactDir, `webkit-${entry}-diagnostic.png`),
-          });
-          throw error;
-        }
-      } finally {
-        await context.close();
-      }
-    },
+    (entry) =>
+      withWebKitPhone(suite, phone, entry, (page, baseUrl) =>
+        exercisePhoneRecording(page, entry, baseUrl),
+      ),
+  );
+
+  defineSafariPhoneGapCases(suite, phone, (page, { name, desktop, state }, baseUrl) =>
+    exercisePhoneRecording(page, state === "resting" ? "empty" : "draft", baseUrl, undefined, {
+      label: name,
+      desktop,
+      focused: state === "focused",
+    }),
   );
   it.each([
     ["new", false],
