@@ -31,7 +31,9 @@ export function createWhatsAppSetupActions(
   return {
     controls,
     resume(change: GatewayPageChange, canAdmin: boolean) {
-      if (change.initial || !change.becameConnected || change.identityChanged || !canAdmin) return;
+      if (change.initial || !change.becameConnected || change.identityChanged || !canAdmin) {
+        return;
+      }
       const wizard = getWizard();
       const accountId = wizard.whatsappAccountId();
       if (
@@ -62,7 +64,9 @@ function whatsAppSetupChat(
   accountId: string,
 ): { agentId?: string } | null {
   const dmScope = asRecord(config?.session)?.dmScope;
-  if ((dmScope !== undefined && dmScope !== "main") || config?.broadcast) return null;
+  if ((dmScope !== undefined && dmScope !== "main") || config?.broadcast) {
+    return null;
+  }
   let agent: string | undefined;
   for (const entry of Array.isArray(config?.bindings) ? config.bindings : []) {
     const binding = asRecord(entry);
@@ -70,15 +74,17 @@ function whatsAppSetupChat(
     if (
       match?.channel !== "whatsapp" ||
       (match.accountId !== "*" && (match.accountId ?? "default") !== accountId)
-    )
+    ) {
       continue;
+    }
     if (
       binding?.type === "acp" ||
       Object.keys(match).some((key) => key !== "channel" && key !== "accountId") ||
       typeof binding?.agentId !== "string" ||
       (agent && agent !== binding.agentId)
-    )
+    ) {
       return null;
+    }
     agent = binding.agentId;
   }
   return { agentId: agent };
@@ -208,7 +214,9 @@ function WhatsAppFirstMessage(props: { controls: ChannelsProps; accountId: strin
   const chat = createMemo(() => whatsAppSetupChat(config(), props.accountId));
   // Only a message admitted since this link connected counts; older ones belong to a past link.
   const received = createMemo(() => {
-    if (disabled()) return false;
+    if (disabled()) {
+      return false;
+    }
     const selected = account();
     const at = selected ? selected.lastInboundAt : summary()?.lastMessageAt;
     const connectedAt = selected ? selected.lastConnectedAt : summary()?.lastConnectedAt;

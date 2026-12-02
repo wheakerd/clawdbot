@@ -200,7 +200,9 @@ describe("channels controller WhatsApp linking", () => {
       );
       const pending = channels.startWhatsApp(false, "work");
       await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
-      if (closed) channels.stopWhatsAppLogin();
+      if (closed) {
+        channels.stopWhatsAppLogin();
+      }
       await pending;
       expect(start).toHaveBeenCalledTimes(closed ? 1 : 2);
       expect(channels.state.whatsappLoginConnected).toBe(closed ? null : true);
