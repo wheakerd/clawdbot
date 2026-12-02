@@ -47,6 +47,7 @@ import {
 import { createChannelPluginPresentation } from "./plugin-presentation-loader.ts";
 import { ChannelsView, resolveChannelLabel, resolveChannelOrder } from "./view.tsx";
 import type { ChannelPairingPrompt, ChannelSaveFeedback, ChannelsProps } from "./view.types.ts";
+import { createWhatsAppSetupActions } from "./whatsapp-setup.tsx";
 import { createChannelSetup } from "./wizard-setup.ts";
 
 registerRouteSubtitlesEnglish();
@@ -110,7 +111,8 @@ export function ChannelsPage() {
       retireMutation("wizard");
       retireMutation("whatsapp");
     },
-    startWhatsApp,
+    startWhatsApp: (force, accountId): Promise<void> =>
+      whatsapp.controls.onWhatsAppStart(force, accountId),
     openChat: () => openDefaultAgentMainChat(context),
   });
 
@@ -225,6 +227,7 @@ export function ChannelsPage() {
       pairingPoll.stop();
     }
     if (snapshot.phase === "connected" && snapshot.client) {
+      whatsapp.resume(change, adminAccess);
       if (!initial) {
         ensureInitialData();
       }
@@ -624,17 +627,12 @@ export function ChannelsPage() {
     setPairingNotice(formatPairingApprovalNotice(result, linked));
   }
 
-  function presentWhatsApp(pending: Promise<void>) {
-    void runMutation("whatsapp", pending).then(() => {
-      // Plugin views receive imperative snapshots, including the settled saving flag.
-      onSettled(() => pluginPresentation.details.sync());
-    });
-    return pending;
-  }
-
-  function startWhatsApp(force: boolean, accountId = wizardHost.whatsappAccountId()) {
-    return presentWhatsApp(channelCapability.startWhatsApp(force, accountId));
-  }
+  const whatsapp = createWhatsAppSetupActions(
+    channelCapability,
+    () => wizardHost,
+    (pending) => runMutation("whatsapp", pending),
+    () => pluginPresentation.details.sync(),
+  );
 
   function viewProps(): ChannelsProps {
     operationState.read();
@@ -685,10 +683,7 @@ export function ChannelsPage() {
         updateOperations({ prompt: null });
       },
       onPairingPromptConfirm: () => void runMutation("pairing", confirmPairingPrompt()),
-      onWhatsAppStart: startWhatsApp,
-      onWhatsAppWait: () =>
-        presentWhatsApp(channelCapability.waitWhatsApp(wizardHost.whatsappAccountId())),
-      onWhatsAppLogout: (accountId) => presentWhatsApp(channelCapability.logoutWhatsApp(accountId)),
+      ...whatsapp.controls,
       onShowAdvancedSettings: setShowAdvancedSettings,
       onConfigPatch: (channelId, path, value) => {
         setSavedChannel(null);

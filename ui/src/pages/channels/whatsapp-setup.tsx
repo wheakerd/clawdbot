@@ -1,13 +1,49 @@
 import { formatInternationalPhoneNumber } from "@openclaw/normalization-core/phone-presentation";
 import { asNullableRecord as asRecord } from "@openclaw/normalization-core/record-coerce";
-import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
 import type { ChannelsPairingRequest } from "../../api/types.ts";
 import { Icon } from "../../components/solid/icon.tsx";
-import { resolveChannelConfigValue } from "../../lib/channels/index.ts";
+import { resolveChannelConfigValue, type ChannelCapability } from "../../lib/channels/index.ts";
 import { resolveEditableSnapshotConfig } from "../../lib/config/config-state-model.ts";
+import type { GatewayPageChange } from "../../lib/gateway-page-binding.ts";
 import { t } from "../../lib/reactive/i18n.ts";
 import { useVisiblePoll } from "../../lib/reactive/visible-poll.ts";
 import type { ChannelsProps } from "./view.types.ts";
+
+/** The page owns mutation feedback; only the open setup may resume a scan after reconnecting. */
+export function createWhatsAppSetupActions(
+  channels: ChannelCapability,
+  getWizard: () => ChannelsProps["wizardHost"],
+  showMutation: (pending: Promise<void>) => Promise<void>,
+  syncDetails: () => void,
+) {
+  const present = (pending: Promise<void>) => {
+    // Plugin views receive an imperative snapshot after saving settles.
+    void showMutation(pending).then(() => onSettled(syncDetails));
+    return pending;
+  };
+  const controls = {
+    onWhatsAppStart: (force: boolean, accountId = getWizard().whatsappAccountId()) =>
+      present(channels.startWhatsApp(force, accountId)),
+    onWhatsAppWait: () => present(channels.waitWhatsApp(getWizard().whatsappAccountId())),
+    onWhatsAppLogout: (accountId: string) => present(channels.logoutWhatsApp(accountId)),
+  };
+  return {
+    controls,
+    resume(change: GatewayPageChange, canAdmin: boolean) {
+      if (change.initial || !change.becameConnected || change.identityChanged || !canAdmin) return;
+      const wizard = getWizard();
+      const accountId = wizard.whatsappAccountId();
+      if (
+        accountId &&
+        wizard.state().phase === "done" &&
+        channels.state.whatsappLoginConnected !== true
+      ) {
+        void controls.onWhatsAppStart(false, accountId);
+      }
+    },
+  };
+}
 
 // Fast enough that the first message shows up while the phone is still in hand.
 const FIRST_MESSAGE_POLL_MS = 2_000;
@@ -62,9 +98,17 @@ function WhatsAppLink(props: { controls: ChannelsProps }) {
       </div>
       <Switch>
         <Match when={ended()}>
-          <div class="whatsapp-setup__status whatsapp-setup__status--ended" role="alert">
-            <span>{t("channels.setup.whatsappCodeEnded")}</span>
-            <span class="whatsapp-setup__detail">{channels().whatsappLoginMessage}</span>
+          <div
+            class="whatsapp-setup__status whatsapp-setup__status--ended"
+            role={channels().whatsappLoginExpired ? "status" : "alert"}
+          >
+            <Show
+              when={!channels().whatsappLoginExpired}
+              fallback={<span>{t("channels.setup.whatsappCodeExpired")}</span>}
+            >
+              <span>{t("channels.setup.whatsappCodeEnded")}</span>
+              <span class="whatsapp-setup__detail">{channels().whatsappLoginMessage}</span>
+            </Show>
           </div>
         </Match>
         <Match when={qr()}>
@@ -84,7 +128,7 @@ function WhatsAppLink(props: { controls: ChannelsProps }) {
           <button
             type="button"
             class="btn primary"
-            onClick={() => void props.controls.onWhatsAppStart(true)}
+            onClick={() => void props.controls.onWhatsAppStart(false)}
           >
             {t("channels.setup.whatsappNewCode")}
           </button>

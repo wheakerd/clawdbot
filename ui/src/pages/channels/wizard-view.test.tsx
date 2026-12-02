@@ -154,12 +154,22 @@ describe("ChannelWizard", () => {
     );
     expect(buttonLabels(view.container)).toEqual(["Close", "Cancel"]);
 
-    view.update({ whatsappQrDataUrl: null, whatsappBusy: false, whatsappMessage: "QR expired." });
+    view.update({
+      whatsappQrDataUrl: null,
+      whatsappBusy: false,
+      whatsappExpired: true,
+      whatsappMessage: "This QR code expired. Show a new one to keep linking.",
+    });
+    expect(view.container.querySelector('[role="status"]')?.textContent).toBe(
+      "This QR code expired",
+    );
+    expect(view.container.querySelector('[role="alert"]')).toBeNull();
+    view.update({ whatsappExpired: false, whatsappMessage: "Connection lost." });
     expect(view.container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Couldn’t link WhatsAppQR expired.",
+      "Couldn’t link WhatsAppConnection lost.",
     );
     button(view.container, "Get a new QR code").click();
-    expect(view.onWhatsAppStart).toHaveBeenCalledWith(true);
+    expect(view.onWhatsAppStart).toHaveBeenCalledWith(false);
   });
 
   it("waits on a personal phone for the first message, then opens its chat", () => {

@@ -46,7 +46,11 @@ const waitForWaConnectionMock = vi.mocked(waitForWaConnection);
 const logoutWebMock = vi.mocked(logoutWeb);
 const renderQrPngDataUrlMock = vi.mocked(renderQrPngDataUrl);
 const linkedResult = { connected: true, message: "✅ Linked! WhatsApp is ready." };
-const noActiveResult = { connected: false, message: "No active WhatsApp login in progress." };
+const noActiveResult = {
+  connected: false,
+  code: "qr-expired",
+  message: "No active WhatsApp login in progress.",
+};
 const refreshedQrMessage = "QR refreshed. Scan the latest code in WhatsApp → Linked Devices.";
 const cleanupFailureMessage =
   "WhatsApp login failed: existing auth could not be cleared. Remove or fix the configured WhatsApp auth directory, then retry login.";
@@ -282,11 +286,11 @@ describe("login-qr", () => {
 
     vi.useFakeTimers();
     vi.setSystemTime(Date.now() + 3 * 60_000 + 1);
-    await expectLoginFailure(
-      waitForWebLogin({ timeoutMs: 1000, accountId }),
-      "The login QR expired. Ask me to generate a new one.",
-      true,
-    );
+    await expect(waitForWebLogin({ timeoutMs: 1000, accountId })).resolves.toEqual({
+      connected: false,
+      code: "qr-expired",
+      message: "The login QR expired. Ask me to generate a new one.",
+    });
     await expect(operationGuard?.()).rejects.toThrow("WhatsApp login is no longer active");
   });
 
@@ -408,6 +412,7 @@ describe("login-qr", () => {
     logoutWebMock.mockClear();
     getActiveWebListenerMock.mockReturnValue({} as never);
     await expect(startQr(accountId)).resolves.toEqual({
+      connected: true,
       message: "WhatsApp is already linked (+15551234567). Say “relink” if you want a fresh QR.",
     });
     expect(createWaSocketMock).toHaveBeenCalledOnce();
@@ -423,6 +428,7 @@ describe("login-qr", () => {
     await vi.advanceTimersByTimeAsync(MAX_TIMER_TIMEOUT_MS);
     await expect(resultPromise).resolves.toEqual({
       connected: false,
+      code: "wait-timeout",
       message: "Still waiting for the QR scan. Let me know when you’ve scanned it.",
     });
   });
@@ -444,6 +450,7 @@ describe("login-qr", () => {
       await vi.advanceTimersByTimeAsync(2000);
       expect(settled).toHaveBeenCalledWith({
         connected: false,
+        code: "wait-timeout",
         message: "Still waiting for the QR scan. Let me know when you’ve scanned it.",
       });
     } finally {
@@ -570,6 +577,7 @@ describe("login-qr", () => {
 
       await expect(waiter).resolves.toEqual({
         connected: false,
+        code: "qr-expired",
         message: "Login ended without a connection.",
       });
     } finally {

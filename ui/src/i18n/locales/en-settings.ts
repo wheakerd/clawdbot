@@ -363,6 +363,9 @@ const enSettings = {
       whatsappWaitingScan: "Waiting for a scan",
       whatsappCodeRefreshes: "The code refreshes on its own.",
       whatsappCodeEnded: "Couldn’t link WhatsApp",
+      whatsappCodeExpired: "This QR code expired",
+      whatsappShowNewCode: "This QR code expired. Show a new one to keep linking.",
+      whatsappSignedOut: "WhatsApp signed this device out. Get a new QR code to link it again.",
       whatsappNewCode: "Get a new QR code",
       whatsappConnected: "WhatsApp is connected",
       whatsappSayHiPersonal:

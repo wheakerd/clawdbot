@@ -19,7 +19,12 @@ import type { ChannelSetupPlugin } from "../../channels/plugins/setup-wizard-typ
 import { formatUnknownChannelMessage } from "../../cli/error-format.js";
 import { readConfigFileSnapshotForWrite, type OpenClawConfig } from "../../config/config.js";
 import { readCurrentConfigForPolicyCheckAsync } from "../../config/io.runtime.js";
+import {
+  attachRuntimeConfigWriteApplication,
+  createRuntimeConfigWriteApplication,
+} from "../../config/runtime-write-application.js";
 import { formatErrorMessage } from "../../infra/errors.js";
+import { captureGatewayRootWorkAdmissionContinuationScope } from "../../process/gateway-work-admission.js";
 import { DEFAULT_ACCOUNT_ID, normalizeAccountId } from "../../routing/session-key.js";
 import type { RuntimeEnv } from "../../runtime.js";
 import { UserChannelIdentityConflictError } from "../../state/user-channel-identities.js";
@@ -220,6 +225,13 @@ export async function runChannelsAddWizardFlow(params: ChannelsAddWizardFlowPara
       : {}),
   });
   const commitWizardConfig = async (config: OpenClawConfig) => {
+    // The hosted client requests a QR as soon as setup completes. Its account must already be active.
+    const application =
+      clientHosted && selection.includes("whatsapp")
+        ? createRuntimeConfigWriteApplication(
+            captureGatewayRootWorkAdmissionContinuationScope()?.run,
+          )
+        : undefined;
     const committed = await persistChannelPluginConfig({
       cfg: config,
       setup: {
@@ -231,11 +243,16 @@ export async function runChannelsAddWizardFlow(params: ChannelsAddWizardFlowPara
         },
       },
       pluginInstalled: false,
-      writeOptions: writeSnapshot.writeOptions,
+      writeOptions: attachRuntimeConfigWriteApplication(writeSnapshot.writeOptions, application),
       baseHash,
       runtime,
     });
     await channelSetup.runPostWriteHooks(committed.path);
+    if (application?.claimed && (await application.result) !== "applied") {
+      throw new Error(
+        "Your WhatsApp settings were saved but aren’t active. Restart the Gateway, then try again.",
+      );
+    }
   };
   if (selection.length === 0) {
     if (nextConfig !== cfg) {

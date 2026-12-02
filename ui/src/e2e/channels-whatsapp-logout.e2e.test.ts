@@ -5,6 +5,7 @@ import { emptyPairingSnapshot } from "../pages/channels/pairing.test-support.ts"
 import {
   installMockGateway,
   type MockGatewayControls,
+  reconnectMockGateway,
   waitForConfirmModal,
 } from "../test-helpers/control-ui-e2e.ts";
 import { selectPickerValue } from "../test-helpers/select-picker-e2e.ts";
@@ -131,6 +132,51 @@ suite.define(() => {
       },
       contextOptions,
       ["channels.status", "channels.pairing.list", "wizard.start", "wizard.next"],
+    );
+  });
+
+  it("resumes an open WhatsApp setup on reconnect without replacing a phone link", async () => {
+    await withChannels(
+      {
+        "channels.status": channelStatus(
+          { whatsapp: "WhatsApp" },
+          { whatsapp: { configured: false } },
+          {
+            channelMeta: [{ id: "whatsapp", label: "WhatsApp" }],
+          },
+        ),
+        "wizard.start": {
+          done: true,
+          status: "done",
+          channels: ["whatsapp"],
+          accounts: [{ channel: "whatsapp", accountId: "work" }],
+        },
+        "web.login.start": { qrDataUrl: QR_DATA_URL },
+      },
+      async (page, gateway) => {
+        await gateway.setMethodDelay("web.login.wait", "forever");
+        await button(page, "Set up WhatsApp").click();
+        const dialog = page.locator(".channels-wizard");
+        await dialog.getByRole("img", { name: "WhatsApp QR" }).waitFor();
+        await gateway.waitForRequest("web.login.wait");
+        // A phone that finished scanning while the Gateway was offline needs no second scan.
+        await gateway.setMethodResponse("web.login.start", {
+          connected: true,
+          message: "Already linked.",
+        });
+        await reconnectMockGateway(page, gateway, "whatsapp-new-boot");
+        await expectRequests(gateway, "web.login.start", 2);
+        expect((await gateway.getRequests("web.login.start"))[1]?.params).toMatchObject({
+          channel: "whatsapp",
+          accountId: "work",
+          force: false,
+        });
+        await dialog.getByText("WhatsApp is connected", { exact: true }).waitFor();
+        expect(await dialog.getByRole("img", { name: "WhatsApp QR" }).count()).toBe(0);
+        await button(dialog, "Done").click();
+        await reconnectMockGateway(page, gateway);
+        await expectRequests(gateway, "web.login.start", 2);
+      },
     );
   });
 

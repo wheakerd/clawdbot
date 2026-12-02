@@ -44,6 +44,7 @@ function createWizardFixture(wizard: ChannelWizardState) {
     onClose: vi.fn(),
     whatsappQrDataUrl: null as string | null,
     whatsappMessage: null as string | null,
+    whatsappExpired: false,
     whatsappConnected: null as boolean | null,
     whatsappBusy: false,
     whatsappStatus: undefined as Record<string, unknown> | undefined,
@@ -84,6 +85,7 @@ export function renderWizard(wizard: ChannelWizardState, overrides: Partial<Wiza
         channels: {
           whatsappLoginQrDataUrl: props.whatsappQrDataUrl,
           whatsappLoginMessage: props.whatsappMessage,
+          whatsappLoginExpired: props.whatsappExpired,
           whatsappLoginConnected: props.whatsappConnected,
           whatsappBusy: props.whatsappBusy,
         },

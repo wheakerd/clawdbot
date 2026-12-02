@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDeferred } from "../../../../test/helpers/promise.js";
 import type { GatewayEventListener } from "../../api/gateway.ts";
 import type { ChannelsPairingListResult, ChannelsStatusSnapshot } from "../../api/types.ts";
+import { registerSettingsEnglish } from "../../i18n/locales/en-settings.ts";
 import {
   createTestGatewayClient,
   type GatewayRequestHandler,
@@ -240,26 +241,35 @@ describe("channels controller WhatsApp linking", () => {
     pending.resolve(loginResult("ignored", false));
   });
 
-  it("stops watching when the code ends without a link and keeps the reason", async () => {
-    const request = vi.fn(async (method: string) =>
-      method === "web.login.start"
-        ? { message: "Scan", qrDataUrl: "data:image/png;base64,first" }
-        : method === "web.login.wait"
-          ? { connected: false, message: "The login QR expired." }
-          : createChannelsSnapshot("status"),
-    );
-    const channels = createStaticChannelCapability(request);
+  it.each(["qr-expired", "wait-timeout"])(
+    "offers a new QR when the wait ends: %s",
+    async (code) => {
+      registerSettingsEnglish();
+      const request = vi.fn(async (method: string) =>
+        method === "web.login.start"
+          ? { message: "Scan", qrDataUrl: "data:image/png;base64,first" }
+          : method === "web.login.wait"
+            ? {
+                connected: false,
+                code,
+                message: "The login QR expired. Ask me to generate a new one.",
+              }
+            : createChannelsSnapshot("status"),
+      );
+      const channels = createStaticChannelCapability(request);
 
-    await channels.startWhatsApp(false);
-    await vi.waitFor(() => expect(channels.state.whatsappLoginQrDataUrl).toBeNull());
+      await channels.startWhatsApp(false);
+      await vi.waitFor(() => expect(channels.state.whatsappLoginQrDataUrl).toBeNull());
 
-    expect(waitParams(request)).toHaveLength(1);
-    expect(channels.state).toMatchObject({
-      whatsappLoginConnected: false,
-      whatsappLoginMessage: "The login QR expired.",
-      whatsappBusy: false,
-    });
-  });
+      expect(waitParams(request)).toHaveLength(1);
+      expect(channels.state).toMatchObject({
+        whatsappLoginConnected: false,
+        whatsappLoginExpired: true,
+        whatsappLoginMessage: "This QR code expired. Show a new one to keep linking.",
+        whatsappBusy: false,
+      });
+    },
+  );
 
   it("forgets a watched code when setup closes", async () => {
     const pending = createDeferred<LoginResult>();

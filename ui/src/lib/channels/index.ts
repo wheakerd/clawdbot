@@ -69,6 +69,7 @@ export type ChannelsState = {
   pairingLastSuccess: number | null;
   pairingBusy: { requestId: string; action: "approve" | "dismiss" } | null;
   whatsappLoginMessage: string | null;
+  whatsappLoginExpired: boolean;
   whatsappLoginQrDataUrl: string | null;
   whatsappLoginSessionKey: string | null;
   whatsappLoginConnected: boolean | null;
@@ -209,6 +210,7 @@ export function createChannelCapability(gateway: {
     pairingLastSuccess: null,
     pairingBusy: null,
     whatsappLoginMessage: null,
+    whatsappLoginExpired: false,
     whatsappLoginQrDataUrl: null,
     whatsappLoginSessionKey: null,
     whatsappLoginConnected: null,
@@ -442,10 +444,16 @@ export function createChannelCapability(gateway: {
     }
     if (clientChanged || connectionChanged || whatsappAdminAccessChanged) {
       lifecycle.whatsappEpoch += 1;
+      lifecycle.whatsappWatch += 1;
       state.whatsappBusy = false;
-      if (clientChanged || !nextWhatsAppAdminAccess) {
+      if (
+        clientChanged ||
+        !nextWhatsAppAdminAccess ||
+        (!connected && state.whatsappLoginQrDataUrl)
+      ) {
         state.whatsappLoginSessionKey = null;
         state.whatsappLoginMessage = null;
+        state.whatsappLoginExpired = false;
         state.whatsappLoginQrDataUrl = null;
         state.whatsappLoginConnected = null;
       }

@@ -50,6 +50,7 @@ export function createWhatsAppLogin(owner: {
       onResult(result);
     } catch (err) {
       if (isCurrent()) {
+        state.whatsappLoginExpired = false;
         state.whatsappLoginMessage = formatUiError(err);
         onError?.();
       }
@@ -69,6 +70,7 @@ export function createWhatsAppLogin(owner: {
           message?: string;
           qrDataUrl?: string;
           sessionKey?: string;
+          code?: string;
           connected?: boolean;
         }>("web.login.start", {
           channel: "whatsapp",
@@ -79,8 +81,13 @@ export function createWhatsAppLogin(owner: {
       (res) => {
         state.whatsappLoginSessionKey = res.connected ? null : (res.sessionKey ?? null);
         // A shown code speaks for itself; only an outcome without one needs the Gateway's words.
+        state.whatsappLoginExpired = false;
         state.whatsappLoginMessage =
-          res.message && !res.qrDataUrl ? formatUiError(res.message) : null;
+          res.code === "signed-out"
+            ? t("channels.setup.whatsappSignedOut")
+            : res.message && !res.qrDataUrl
+              ? formatUiError(res.message)
+              : null;
         state.whatsappLoginQrDataUrl = res.qrDataUrl ?? null;
         state.whatsappLoginConnected = typeof res.connected === "boolean" ? res.connected : null;
       },
@@ -99,6 +106,7 @@ export function createWhatsAppLogin(owner: {
           message?: string;
           connected?: boolean;
           qrDataUrl?: string;
+          code?: string;
         }>("web.login.wait", {
           channel: "whatsapp",
           timeoutMs: WHATSAPP_QR_LOGIN_LIFETIME_MS,
@@ -107,8 +115,15 @@ export function createWhatsAppLogin(owner: {
           ...(accountId ? { accountId } : {}),
         }),
       (res) => {
-        state.whatsappLoginMessage =
-          res.message && (res.connected || !res.qrDataUrl) ? formatUiError(res.message) : null;
+        // Our wait spans the entire QR lifetime; a timeout here also needs a new code.
+        state.whatsappLoginExpired = res.code === "qr-expired" || res.code === "wait-timeout";
+        state.whatsappLoginMessage = state.whatsappLoginExpired
+          ? t("channels.setup.whatsappShowNewCode")
+          : res.code === "signed-out"
+            ? t("channels.setup.whatsappSignedOut")
+            : res.message && (res.connected || !res.qrDataUrl)
+              ? formatUiError(res.message)
+              : null;
         state.whatsappLoginConnected = res.connected ?? null;
         if (res.connected) {
           state.whatsappLoginSessionKey = null;
@@ -152,6 +167,7 @@ export function createWhatsAppLogin(owner: {
           ...(accountId ? { accountId } : {}),
         }),
       (result) => {
+        state.whatsappLoginExpired = false;
         if (result.cleared) {
           state.whatsappLoginMessage = t("channels.whatsapp.loggedOut");
           state.whatsappLoginQrDataUrl = null;
@@ -167,12 +183,14 @@ export function createWhatsAppLogin(owner: {
   return {
     /** Resolves once a code shows; watching it for a scan continues in the background. */
     async startWhatsApp(force: boolean, accountId?: string) {
-      if (!state.whatsappBusy) {
-        // A new code replaces the shown one, so its pending wait no longer applies.
-        lifecycle.whatsappWatch += 1;
+      if (state.whatsappBusy) {
+        return;
       }
+      const watch = ++lifecycle.whatsappWatch;
       await runWhatsApp(() => startWhatsAppLogin(force, accountId));
-      void watchWhatsAppLogin(accountId);
+      if (watch === lifecycle.whatsappWatch) {
+        void watchWhatsAppLogin(accountId);
+      }
     },
     waitWhatsApp: (accountId?: string) => runWhatsApp(() => waitWhatsAppLogin(accountId)),
     /** Stops watching the shown code; a scan the Gateway is already waiting on still links. */
@@ -182,6 +200,7 @@ export function createWhatsAppLogin(owner: {
       state.whatsappBusy = false;
       state.whatsappLoginSessionKey = null;
       state.whatsappLoginMessage = null;
+      state.whatsappLoginExpired = false;
       state.whatsappLoginQrDataUrl = null;
       state.whatsappLoginConnected = null;
       publish();
