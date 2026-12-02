@@ -5,7 +5,7 @@ import type {
 } from "../../../../packages/gateway-protocol/src/schema/channel-pairing.js";
 import { registerListener } from "../../../../src/shared/listeners.js";
 import { roleScopesAllow } from "../../../../src/shared/operator-scope-compat.ts";
-import type { GatewayEventListener } from "../../api/gateway.ts";
+import type { GatewayBrowserClient, GatewayEventListener } from "../../api/gateway.ts";
 import type {
   ChannelAccountSnapshot,
   ChannelsPairingApproveResult,
@@ -22,9 +22,7 @@ import {
 import { listen } from "../reactive/listener.ts";
 import { createWhatsAppLogin } from "./whatsapp-login.ts";
 
-export type ChannelGatewayClient = {
-  request<T = unknown>(method: string, params?: unknown): Promise<T>;
-};
+export type ChannelGatewayClient = Pick<GatewayBrowserClient, "request">;
 
 type ChannelGatewaySnapshot = {
   client: ChannelGatewayClient | null;
@@ -216,8 +214,7 @@ export function createChannelCapability(gateway: {
     whatsappLoginConnected: null,
     whatsappBusy: false,
   };
-  // `whatsappWatch` retires a passive wait on a shown code without touching other WhatsApp work.
-  const lifecycle = { whatsappEpoch: 0, whatsappWatch: 0, pairingEpoch: 0 };
+  let pairingGeneration = 0;
   let settlePairingRead: ((error: string | null) => void) | undefined;
 
   function invalidatePairingRefresh(): void {
@@ -276,11 +273,11 @@ export function createChannelCapability(gateway: {
     if (!client || !state.connected || state.pairingBusy) {
       return null;
     }
-    const pairingEpoch = lifecycle.pairingEpoch;
+    const pairingEpoch = pairingGeneration;
     const isCurrent = () =>
       state.connected &&
       state.client === client &&
-      lifecycle.pairingEpoch === pairingEpoch &&
+      pairingGeneration === pairingEpoch &&
       state.pairingBusy?.requestId === requestId;
     invalidatePairingRefresh();
     state.pairingBusy = { requestId, action };
@@ -407,7 +404,12 @@ export function createChannelCapability(gateway: {
     }
   }
   const refreshChannels = (probe = false): Promise<void> => run(() => loadChannels(probe));
-  const whatsappLogin = createWhatsAppLogin({ state, lifecycle, run, refreshChannels, publish });
+  const { retireWhatsAppRequests, ...whatsappLogin } = createWhatsAppLogin({
+    state,
+    run,
+    refreshChannels,
+    publish,
+  });
   // Gateway changes retire pairing and WhatsApp epochs independently, so pairing scope changes cannot cancel logins.
   const stopGateway = gateway.subscribe((snapshot) => {
     const clientChanged = state.client !== snapshot.client;
@@ -443,8 +445,7 @@ export function createChannelCapability(gateway: {
       }
     }
     if (clientChanged || connectionChanged || whatsappAdminAccessChanged) {
-      lifecycle.whatsappEpoch += 1;
-      lifecycle.whatsappWatch += 1;
+      retireWhatsAppRequests();
       state.whatsappBusy = false;
       if (
         clientChanged ||
@@ -459,7 +460,7 @@ export function createChannelCapability(gateway: {
       }
     }
     if (clientChanged || connectionChanged || pairingAuthChanged) {
-      lifecycle.pairingEpoch += 1;
+      pairingGeneration += 1;
       if (clientChanged || pairingAuthChanged) {
         state.pairingSnapshot = null;
         state.pairingRead = null;
@@ -584,8 +585,8 @@ export function createChannelCapability(gateway: {
       retireChannelRead();
       channelsInvalidated = false;
       state.channelsRefreshSeq = (state.channelsRefreshSeq ?? 0) + 1;
-      lifecycle.whatsappEpoch += 1;
-      lifecycle.pairingEpoch += 1;
+      retireWhatsAppRequests();
+      pairingGeneration += 1;
       invalidatePairingRefresh();
       state.pairingBusy = null;
       state.whatsappBusy = false;

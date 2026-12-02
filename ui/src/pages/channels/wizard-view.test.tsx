@@ -195,6 +195,31 @@ describe("ChannelWizard", () => {
     expect(view.onOpenWhatsAppChat).toHaveBeenCalledOnce();
   });
 
+  it("finishes linking without asking for a message disabled by the account", () => {
+    const done = {
+      phase: "done",
+      channel: "whatsapp",
+      channels: ["whatsapp"],
+      accounts: [],
+    } as const;
+    const view = renderWizard(done, {
+      whatsappAccountId: "work",
+      whatsappConnected: true,
+      whatsappConfig: {
+        channels: {
+          whatsapp: {
+            dmPolicy: "pairing",
+            accounts: { work: { selfChatMode: false, dmPolicy: "disabled" } },
+          },
+        },
+      },
+    });
+    expect(view.container.textContent).toContain("WhatsApp is connected");
+    expect(view.container.textContent).not.toContain("Waiting for your first message");
+    expect(view.container.textContent).not.toContain("send a WhatsApp message");
+    expect(buttonLabels(view.container)).toEqual(["Close", "Done"]);
+  });
+
   it("waits for the selected account, not the default phone's inbound activity", () => {
     const done = {
       phase: "done",

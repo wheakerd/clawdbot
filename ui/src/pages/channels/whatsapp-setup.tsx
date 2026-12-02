@@ -194,15 +194,21 @@ function WhatsAppFirstMessage(props: { controls: ChannelsProps; accountId: strin
     resolveEditableSnapshotConfig(props.controls.config.configSnapshot),
   );
   // Setup recorded whose phone this is; a separate number takes messages from other phones.
-  const separate = createMemo(() => {
-    const channel = resolveChannelConfigValue(config(), "whatsapp");
-    const selected = asRecord(asRecord(channel?.accounts)?.[props.accountId]);
-    return (selected?.selfChatMode ?? channel?.selfChatMode) === false;
-  });
+  const channel = createMemo(() => resolveChannelConfigValue(config(), "whatsapp"));
+  const selectedConfig = createMemo(() =>
+    asRecord(asRecord(channel()?.accounts)?.[props.accountId]),
+  );
+  const separate = createMemo(
+    () => (selectedConfig()?.selfChatMode ?? channel()?.selfChatMode) === false,
+  );
+  const disabled = createMemo(
+    () => (selectedConfig()?.dmPolicy ?? channel()?.dmPolicy) === "disabled",
+  );
   // With the default DM scope, WhatsApp chats continue the agent's main conversation.
   const chat = createMemo(() => whatsAppSetupChat(config(), props.accountId));
   // Only a message admitted since this link connected counts; older ones belong to a past link.
   const received = createMemo(() => {
+    if (disabled()) return false;
     const selected = account();
     const at = selected ? selected.lastInboundAt : summary()?.lastMessageAt;
     const connectedAt = selected ? selected.lastConnectedAt : summary()?.lastConnectedAt;
@@ -234,51 +240,46 @@ function WhatsAppFirstMessage(props: { controls: ChannelsProps; accountId: strin
           </Show>
         </div>
       </div>
-      <Show
-        when={received()}
-        fallback={
-          <>
-            <FirstMessagePoll controls={props.controls} pairing={separate()} />
-            <p class="channels-wizard__note">
-              {separate()
-                ? t("channels.setup.whatsappSayHiSeparate", {
-                    phone: phone() ?? t("channels.setup.whatsappThisNumber"),
-                  })
-                : t("channels.setup.whatsappSayHiPersonal")}
+      <Show when={!disabled() && !received()}>
+        <FirstMessagePoll controls={props.controls} pairing={separate()} />
+        <p class="channels-wizard__note">
+          {separate()
+            ? t("channels.setup.whatsappSayHiSeparate", {
+                phone: phone() ?? t("channels.setup.whatsappThisNumber"),
+              })
+            : t("channels.setup.whatsappSayHiPersonal")}
+        </p>
+        <For each={requests()} keyed={(request) => request.requestId}>
+          {(request) => (
+            <div class="whatsapp-setup__request">
+              <span class="whatsapp-setup__request-text">
+                {t("channels.setup.whatsappRequest", {
+                  sender: formatPhone(request().senderId) ?? request().senderId,
+                })}
+              </span>
+              <button
+                type="button"
+                class="btn btn--sm primary"
+                disabled={
+                  Boolean(props.controls.channels.pairingBusy) || !props.controls.canManagePairing
+                }
+                onClick={() => void allow(request())}
+              >
+                {t("channels.setup.whatsappAllow")}
+              </button>
+            </div>
+          )}
+        </For>
+        <Show when={allowed()}>
+          {(sender) => (
+            <p class="channels-wizard__note" role="status">
+              {t("channels.setup.whatsappAllowed", { sender: sender() })}
             </p>
-            <For each={requests()} keyed={(request) => request.requestId}>
-              {(request) => (
-                <div class="whatsapp-setup__request">
-                  <span class="whatsapp-setup__request-text">
-                    {t("channels.setup.whatsappRequest", {
-                      sender: formatPhone(request().senderId) ?? request().senderId,
-                    })}
-                  </span>
-                  <button
-                    type="button"
-                    class="btn btn--sm primary"
-                    disabled={
-                      Boolean(props.controls.channels.pairingBusy) ||
-                      !props.controls.canManagePairing
-                    }
-                    onClick={() => void allow(request())}
-                  >
-                    {t("channels.setup.whatsappAllow")}
-                  </button>
-                </div>
-              )}
-            </For>
-            <Show when={allowed()}>
-              {(sender) => (
-                <p class="channels-wizard__note" role="status">
-                  {t("channels.setup.whatsappAllowed", { sender: sender() })}
-                </p>
-              )}
-            </Show>
-            <WaitingStatus label={t("channels.setup.whatsappWaitingMessage")} />
-          </>
-        }
-      >
+          )}
+        </Show>
+        <WaitingStatus label={t("channels.setup.whatsappWaitingMessage")} />
+      </Show>
+      <Show when={received()}>
         <div class="whatsapp-setup__status whatsapp-setup__status--done" role="status">
           <span>{t("channels.setup.whatsappReceived")}</span>
           <span class="whatsapp-setup__detail">
@@ -293,7 +294,7 @@ function WhatsAppFirstMessage(props: { controls: ChannelsProps; accountId: strin
       <openclaw-modal-actions class="channels-wizard__footer">
         <button
           type="button"
-          class={["btn", { primary: received() && !chat() }]}
+          class={["btn", { primary: disabled() || (received() && !chat()) }]}
           onClick={() => props.controls.wizardHost.close()}
         >
           {t("channels.setup.done")}

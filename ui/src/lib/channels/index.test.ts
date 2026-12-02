@@ -187,6 +187,26 @@ describe("channels controller WhatsApp linking", () => {
       .filter(([method]) => method === "web.login.wait")
       .map(([, params]) => params);
 
+  it.each([false, true])(
+    "retries a QR refused before setup only while still open (closed=%s)",
+    async (closed) => {
+      const busy = Object.assign(new Error("Setup is busy"), {
+        gatewayCode: "UNAVAILABLE",
+        details: { code: "SETUP_ADMISSION_BUSY" },
+      });
+      const start = vi.fn().mockRejectedValueOnce(busy).mockResolvedValue({ connected: true });
+      const channels = createStaticChannelCapability(async (method) =>
+        method === "web.login.start" ? start() : createChannelsSnapshot("ready"),
+      );
+      const pending = channels.startWhatsApp(false, "work");
+      await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+      if (closed) channels.stopWhatsAppLogin();
+      await pending;
+      expect(start).toHaveBeenCalledTimes(closed ? 1 : 2);
+      expect(channels.state.whatsappLoginConnected).toBe(closed ? null : true);
+    },
+  );
+
   it("watches the shown code, follows a new code and stops once linked", async () => {
     const waits = [
       { connected: false, message: "QR refreshed.", qrDataUrl: "data:image/png;base64,second" },
@@ -314,10 +334,12 @@ describe("channels controller WhatsApp provider selection", () => {
     expect(request).toHaveBeenCalledWith(
       "web.login.start",
       expect.objectContaining({ channel: "whatsapp" }),
+      { signal: expect.any(AbortSignal) },
     );
     expect(request).toHaveBeenCalledWith(
       "web.login.wait",
       expect.objectContaining({ channel: "whatsapp", sessionKey: "opaque-session" }),
+      { signal: expect.any(AbortSignal) },
     );
     expect(channels.state.whatsappLoginSessionKey).toBeNull();
   });
@@ -382,6 +404,7 @@ describe("channels controller WhatsApp mutation failures", () => {
       expect(
         request.mock.calls.filter(([requestedMethod]) => requestedMethod === "channels.status"),
       ).toHaveLength(0);
+      expect(request.mock.calls.filter(([name]) => name === method)).toHaveLength(1);
       expect(updates.at(-1)).toEqual({ busy: false, message: "WhatsApp request rejected" });
       // Nothing watches the code after a failed request, so it is not left on screen.
       expect(channels.state.whatsappLoginQrDataUrl).toBeNull();

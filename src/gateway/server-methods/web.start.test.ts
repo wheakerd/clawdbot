@@ -210,6 +210,58 @@ describe("webHandlers web.login.start", () => {
     expect(respond).toHaveBeenCalledWith(true, result, undefined);
   });
 
+  it("refuses a new QR before any effect while config application finishes", async () => {
+    const start = vi.fn().mockResolvedValue({ qrDataUrl: "fresh-code" });
+    mocks.listChannelPlugins.mockReturnValue([provider({ loginWithQrStart: start })]);
+    const { context, stopChannel } = createRunningWhatsappContext();
+    let settled = false;
+    context.isConfigReloadSettled = () => settled;
+    const refused = await invokeWeb(
+      "web.login.start",
+      { channel: "whatsapp", accountId: "default" },
+      context,
+    );
+    expect(refused.mock.calls[0]?.[2]).toMatchObject({
+      code: "UNAVAILABLE",
+      retryable: true,
+      details: { code: "SETUP_ADMISSION_BUSY" },
+    });
+    expect(stopChannel).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    settled = true;
+    const accepted = await invokeWeb(
+      "web.login.start",
+      { channel: "whatsapp", accountId: "default" },
+      context,
+    );
+    expect(accepted).toHaveBeenCalledWith(true, { qrDataUrl: "fresh-code" }, undefined);
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it("does not promise a retry if reload starts after the channel was stopped", async () => {
+    const start = vi.fn();
+    mocks.listChannelPlugins.mockReturnValue([provider({ loginWithQrStart: start })]);
+    const { context, stopChannel } = createRunningWhatsappContext();
+    let settled = true;
+    context.isConfigReloadSettled = () => settled;
+    stopChannel.mockImplementation(() => {
+      settled = false;
+    });
+    const respond = await invokeWeb(
+      "web.login.start",
+      { channel: "whatsapp", force: true },
+      context,
+    );
+    expect(stopChannel).toHaveBeenCalledOnce();
+    expect(start).not.toHaveBeenCalled();
+    const error = respond.mock.calls[0]?.[2];
+    expect(error).toMatchObject({
+      code: "UNAVAILABLE",
+      message: expect.stringContaining("changed during login"),
+    });
+    expect(error?.details).toBeUndefined();
+  });
+
   it("preserves gateway method receiver state for login start", async () => {
     const gateway = {
       marker: "gateway-state",

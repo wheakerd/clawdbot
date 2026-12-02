@@ -1,5 +1,7 @@
+import { retryAsync, sleepWithAbort } from "@openclaw/retry";
 import { t } from "../../i18n/index.ts";
 import { formatUiError } from "../format-error.ts";
+import { isSetupAdmissionBusyError } from "../gateway-errors.ts";
 import type { ChannelGatewayClient, ChannelsState } from "./index.ts";
 
 // A QR login lives three minutes, so one wait covers it unless the code rotates.
@@ -8,13 +10,18 @@ const WHATSAPP_QR_LOGIN_LIFETIME_MS = 180_000;
 /** Owns WhatsApp QR login for the channels capability: start, scan watch, wait and logout. */
 export function createWhatsAppLogin(owner: {
   state: ChannelsState;
-  /** Gateway changes advance `whatsappEpoch`; `whatsappWatch` retires a passive wait alone. */
-  lifecycle: { whatsappEpoch: number; whatsappWatch: number };
   run: <T>(task: () => Promise<T>) => Promise<T | undefined>;
   refreshChannels: (probe?: boolean) => Promise<void>;
   publish: () => void;
 }) {
-  const { state, lifecycle, run, refreshChannels, publish } = owner;
+  const { state, run, refreshChannels, publish } = owner;
+  let requests = new AbortController();
+  let whatsappWatch = 0;
+  function retireWhatsAppRequests() {
+    requests.abort();
+    requests = new AbortController();
+    whatsappWatch += 1;
+  }
   const runWhatsApp = (task: () => Promise<boolean>): Promise<void> =>
     run(async () => {
       if (await task()) {
@@ -24,7 +31,7 @@ export function createWhatsAppLogin(owner: {
 
   /** A passive request neither waits for nor blocks other WhatsApp actions; it stays current while `passive` holds. */
   async function runWhatsAppRequest<T>(
-    request: (client: ChannelGatewayClient) => Promise<T>,
+    request: (client: ChannelGatewayClient, signal: AbortSignal) => Promise<T>,
     onResult: (result: T) => void,
     onError?: () => void,
     passive?: () => boolean,
@@ -36,14 +43,11 @@ export function createWhatsAppLogin(owner: {
     if (!passive) {
       state.whatsappBusy = true;
     }
-    const whatsappEpoch = lifecycle.whatsappEpoch;
+    const { signal } = requests;
     const isCurrent = () =>
-      state.connected &&
-      state.client === client &&
-      lifecycle.whatsappEpoch === whatsappEpoch &&
-      (passive?.() ?? true);
+      state.connected && state.client === client && !signal.aborted && (passive?.() ?? true);
     try {
-      const result = await request(client);
+      const result = await request(client, signal);
       if (!isCurrent()) {
         return false;
       }
@@ -65,19 +69,33 @@ export function createWhatsAppLogin(owner: {
 
   function startWhatsAppLogin(force: boolean, accountId?: string) {
     return runWhatsAppRequest(
-      (client) =>
-        client.request<{
-          message?: string;
-          qrDataUrl?: string;
-          sessionKey?: string;
-          code?: string;
-          connected?: boolean;
-        }>("web.login.start", {
-          channel: "whatsapp",
-          force,
-          timeoutMs: 30000,
-          ...(accountId ? { accountId } : {}),
-        }),
+      (client, signal) =>
+        retryAsync(
+          () =>
+            client.request<{
+              message?: string;
+              qrDataUrl?: string;
+              sessionKey?: string;
+              code?: string;
+              connected?: boolean;
+            }>(
+              "web.login.start",
+              {
+                channel: "whatsapp",
+                force,
+                timeoutMs: 30_000,
+                ...(accountId ? { accountId } : {}),
+              },
+              { signal },
+            ),
+          {
+            attempts: 6,
+            minDelayMs: 300,
+            maxDelayMs: 2_000,
+            shouldRetry: isSetupAdmissionBusyError,
+            sleep: (ms) => sleepWithAbort(ms, signal),
+          },
+        ),
       (res) => {
         state.whatsappLoginSessionKey = res.connected ? null : (res.sessionKey ?? null);
         // A shown code speaks for itself; only an outcome without one needs the Gateway's words.
@@ -101,19 +119,23 @@ export function createWhatsAppLogin(owner: {
 
   function waitWhatsAppLogin(accountId?: string, passive?: () => boolean) {
     return runWhatsAppRequest(
-      (client) =>
+      (client, signal) =>
         client.request<{
           message?: string;
           connected?: boolean;
           qrDataUrl?: string;
           code?: string;
-        }>("web.login.wait", {
-          channel: "whatsapp",
-          timeoutMs: WHATSAPP_QR_LOGIN_LIFETIME_MS,
-          currentQrDataUrl: state.whatsappLoginQrDataUrl ?? undefined,
-          ...(state.whatsappLoginSessionKey ? { sessionKey: state.whatsappLoginSessionKey } : {}),
-          ...(accountId ? { accountId } : {}),
-        }),
+        }>(
+          "web.login.wait",
+          {
+            channel: "whatsapp",
+            timeoutMs: WHATSAPP_QR_LOGIN_LIFETIME_MS,
+            currentQrDataUrl: state.whatsappLoginQrDataUrl ?? undefined,
+            ...(state.whatsappLoginSessionKey ? { sessionKey: state.whatsappLoginSessionKey } : {}),
+            ...(accountId ? { accountId } : {}),
+          },
+          { signal },
+        ),
       (res) => {
         // Our wait spans the entire QR lifetime; a timeout here also needs a new code.
         state.whatsappLoginExpired = res.code === "qr-expired" || res.code === "wait-timeout";
@@ -143,8 +165,8 @@ export function createWhatsAppLogin(owner: {
   // link, start the channel and report it here, without a separate wait action. The wait is
   // passive, so Relink and Logout stay usable while the code shows.
   async function watchWhatsAppLogin(accountId?: string): Promise<void> {
-    const watch = ++lifecycle.whatsappWatch;
-    const watching = () => lifecycle.whatsappWatch === watch;
+    const watch = ++whatsappWatch;
+    const watching = () => whatsappWatch === watch;
     // Read through a call: each wait updates the shared state while this loop is suspended.
     const linked = () => state.whatsappLoginConnected === true;
     while (watching() && state.whatsappLoginQrDataUrl && !linked()) {
@@ -181,22 +203,22 @@ export function createWhatsAppLogin(owner: {
   }
 
   return {
+    retireWhatsAppRequests,
     /** Resolves once a code shows; watching it for a scan continues in the background. */
     async startWhatsApp(force: boolean, accountId?: string) {
       if (state.whatsappBusy) {
         return;
       }
-      const watch = ++lifecycle.whatsappWatch;
+      const watch = ++whatsappWatch;
       await runWhatsApp(() => startWhatsAppLogin(force, accountId));
-      if (watch === lifecycle.whatsappWatch) {
+      if (watch === whatsappWatch) {
         void watchWhatsAppLogin(accountId);
       }
     },
     waitWhatsApp: (accountId?: string) => runWhatsApp(() => waitWhatsAppLogin(accountId)),
     /** Stops watching the shown code; a scan the Gateway is already waiting on still links. */
     stopWhatsAppLogin() {
-      lifecycle.whatsappEpoch += 1;
-      lifecycle.whatsappWatch += 1;
+      retireWhatsAppRequests();
       state.whatsappBusy = false;
       state.whatsappLoginSessionKey = null;
       state.whatsappLoginMessage = null;
@@ -210,7 +232,7 @@ export function createWhatsAppLogin(owner: {
         return;
       }
       // A logout ends the pending wait; a code that is still shown afterwards is watched again.
-      lifecycle.whatsappWatch += 1;
+      whatsappWatch += 1;
       await runWhatsApp(() => logoutWhatsApp(accountId));
       void watchWhatsAppLogin(accountId);
     },

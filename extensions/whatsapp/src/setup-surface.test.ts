@@ -329,6 +329,12 @@ describe("whatsapp setup wizard", () => {
       expected: { selfChatMode: false, dmPolicy: "pairing", allowFrom: undefined },
     },
     {
+      name: "separate number keeps direct messages disabled",
+      phone: "separate",
+      cfg: whatsappConfig({ dmPolicy: "disabled" }),
+      expected: { selfChatMode: false, dmPolicy: "disabled", allowFrom: undefined },
+    },
+    {
       name: "separate number keeps an allowlist that names people",
       phone: "separate",
       cfg: whatsappConfig({ dmPolicy: "allowlist", allowFrom: ["15555550123"] }),
