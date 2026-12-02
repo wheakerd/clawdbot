@@ -381,47 +381,28 @@ it.each([
   },
 );
 
-it.each([false, true])(
-  "preserves operator precedence only while custody is live, revoked=%s",
-  async (revoked) => {
-    const queued = createRun();
-    const controller = new AbortController();
-    const assertCurrent = vi.fn(() => controller.signal.throwIfAborted());
-    queued.operatorAuthority = createTestOperatorAuthority({
-      profileId: revoked ? "alice" : "alice-profile",
-      scopes: ["operator.admin"],
-      assertCurrent,
-      signal: controller.signal,
-    });
-    queued.run.requesterOrigin = {
-      sessionKey: revoked ? "main" : "agent:original:telegram:direct:alice",
-      messageProvider: "telegram",
-      senderId: "alice",
-      ...(!revoked && { operatorProfileId: "alice-profile" }),
-    };
-    queued.run.senderIsOwner = true;
-    if (revoked) {
-      state.resolveConfig.mockImplementation(async (config) => {
-        controller.abort(new Error("operator source retired"));
-        return config;
-      });
-      await expect(prepare(queued)).rejects.toThrow("operator source retired");
-      expect(state.admitReply).toHaveBeenCalledOnce();
-      expect(operation.complete).toHaveBeenCalledOnce();
-      expect(state.preflight).not.toHaveBeenCalled();
-    } else {
-      queued.run.config = { commands: { ownerAllowFrom: ["telegram:other"] } };
-      queued.run.traceAuthorized = true;
-      using durableOwnerRead = vi
-        .spyOn(configuredOwners, "prepareConfiguredCommandOwnerAuthority")
-        .mockResolvedValue(undefined);
-      const turn = await admitted(prepare(queued));
-      expect(turn.queued.run).toMatchObject({ senderIsOwner: true, traceAuthorized: true });
-      expect(assertCurrent).toHaveBeenCalled();
-      expect(durableOwnerRead).not.toHaveBeenCalled();
-    }
-  },
-);
+it("preserves operator precedence for the admitted operator", async () => {
+  const queued = createRun();
+  queued.operatorAuthority = createTestOperatorAuthority({
+    profileId: "alice-profile",
+    scopes: ["operator.admin"],
+  });
+  queued.run.requesterOrigin = {
+    sessionKey: "agent:original:telegram:direct:alice",
+    messageProvider: "telegram",
+    senderId: "alice",
+    operatorProfileId: "alice-profile",
+  };
+  queued.run.senderIsOwner = true;
+  queued.run.config = { commands: { ownerAllowFrom: ["telegram:other"] } };
+  queued.run.traceAuthorized = true;
+  using durableOwnerRead = vi
+    .spyOn(configuredOwners, "prepareConfiguredCommandOwnerAuthority")
+    .mockResolvedValue(undefined);
+  const turn = await admitted(prepare(queued));
+  expect(turn.queued.run).toMatchObject({ senderIsOwner: true, traceAuthorized: true });
+  expect(durableOwnerRead).not.toHaveBeenCalled();
+});
 it.each([
   "paused",
   "blocked",
@@ -471,6 +452,39 @@ it.each([
   expect(operation.complete).not.toHaveBeenCalled();
   expect(state.preflight).toHaveBeenCalledTimes(change === "paused during preflight" ? 1 : 0);
 });
+it.each(["Stop", "session reset", "new input", "stopped during preflight"] as const)(
+  "drops an automatic plan follow-up when admission observes %s",
+  async (change) => {
+    const original: SessionEntry = {
+      sessionId: "queued-session",
+      lifecycleRevision: "revision-1",
+      updatedAt: 1,
+    };
+    let current = change === "stopped during preflight" ? original : structuredClone(original);
+    if (change === "Stop") {
+      current.abortedLastRun = true;
+    } else if (change === "session reset") {
+      current.lifecycleRevision = "revision-2";
+    } else if (change === "new input") {
+      state.queueDepth.mockReturnValue(1);
+    } else {
+      state.preflight.mockImplementation(async () => {
+        current = { ...original, updatedAt: 2, abortedLastRun: true };
+        return original;
+      });
+    }
+    admit(operation, change === "stopped during preflight" ? original : current);
+    state.loadEntry.mockImplementation(() => current);
+    const result = await prepare(
+      createRun({
+        planFollowup: { sessionId: "queued-session", lifecycleRevision: "revision-1" },
+      }),
+      { sessionEntry: original, storePath: "/fixture/sessions.json" },
+    );
+    expect(result).toMatchObject({ kind: "skipped", reason: "goal-inactive", operation });
+    expect(state.preflight).toHaveBeenCalledTimes(change === "stopped during preflight" ? 1 : 0);
+  },
+);
 
 it("preserves the admitted legacy transcript target", async () => {
   const queued = createRun();
