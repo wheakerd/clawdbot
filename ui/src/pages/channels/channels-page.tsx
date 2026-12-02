@@ -1,6 +1,6 @@
 import { action, createMemo, createOptimisticStore, createSignal, onSettled } from "solid-js";
 import type { ChannelsPairingListResult, ChannelsPairingRequest } from "../../api/types.ts";
-import { openDefaultAgentMainChat } from "../../app/agent-main-chat.ts";
+import { openAgentMainChat, openDefaultAgentMainChat } from "../../app/agent-main-chat.ts";
 import { gatewayPresentationScope } from "../../app/gateway-presentation-scope.ts";
 import { hasOperatorAdminAccess, hasOperatorPairingAccess } from "../../app/operator-access.ts";
 import { loadSettings, patchSettings } from "../../app/settings.ts";
@@ -113,7 +113,8 @@ export function ChannelsPage() {
     },
     startWhatsApp: (force, accountId): Promise<void> =>
       whatsapp.controls.onWhatsAppStart(force, accountId),
-    openChat: () => openDefaultAgentMainChat(context),
+    openChat: (agentId) =>
+      agentId ? openAgentMainChat(context, agentId) : openDefaultAgentMainChat(context),
   });
 
   let schemaLoadStarted = false;

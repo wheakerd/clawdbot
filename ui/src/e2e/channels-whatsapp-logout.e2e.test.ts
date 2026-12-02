@@ -135,6 +135,44 @@ suite.define(() => {
     );
   });
 
+  it("opens the receiving agent chat for a bound WhatsApp account", async () => {
+    const accountId = "work";
+    const cfg = {
+      agents: { entries: { main: {}, helper: {} } },
+      bindings: [{ agentId: "helper", match: { channel: "whatsapp", accountId } }],
+      channels: { whatsapp: { accounts: { work: { selfChatMode: false } } } },
+    };
+    const before = channelStatus(
+      { whatsapp: "WhatsApp" },
+      { whatsapp: { configured: false } },
+      { channelMeta: [{ id: "whatsapp", label: "WhatsApp" }] },
+    );
+    await withChannels(
+      {
+        "channels.status": before,
+        "config.get": { ...configSnapshot(cfg, "binding"), runtimeConfig: cfg },
+        "wizard.start": {
+          done: true,
+          status: "done",
+          channels: ["whatsapp"],
+          accounts: [{ channel: "whatsapp", accountId }],
+        },
+        "web.login.start": { connected: true, message: "Already linked." },
+      },
+      async (page, gateway) => {
+        await button(page, "Set up WhatsApp").waitFor();
+        await gateway.setMethodResponse("channels.status", {
+          ...before,
+          channelAccounts: { whatsapp: [{ accountId, lastConnectedAt: 100, lastInboundAt: 200 }] },
+          channels: { whatsapp: { ...linked, lastConnectedAt: 100, lastMessageAt: 200 } },
+        });
+        await button(page, "Set up WhatsApp").click();
+        await button(page.locator(".channels-wizard"), "Open chat").click();
+        await expect.poll(() => new URL(page.url()).pathname).toMatch(/^\/chat\/helper(?:\/|$)/u);
+      },
+    );
+  });
+
   it("resumes an open WhatsApp setup on reconnect without replacing a phone link", async () => {
     await withChannels(
       {

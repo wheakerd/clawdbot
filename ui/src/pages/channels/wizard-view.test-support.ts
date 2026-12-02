@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, vi } from "vitest";
-import type { ChannelsPairingListResult, WizardStep } from "../../api/types.ts";
+import type {
+  ChannelAccountSnapshot,
+  ChannelsPairingListResult,
+  WizardStep,
+} from "../../api/types.ts";
 import { i18n } from "../../i18n/index.ts";
 import { sourceConfigSnapshot } from "../../lib/config/config-snapshot.test-support.ts";
 import {
@@ -48,6 +52,8 @@ function createWizardFixture(wizard: ChannelWizardState) {
     whatsappConnected: null as boolean | null,
     whatsappBusy: false,
     whatsappStatus: undefined as Record<string, unknown> | undefined,
+    whatsappAccountId: undefined as string | undefined,
+    whatsappAccounts: [] as ChannelAccountSnapshot[],
     whatsappConfig: undefined as Record<string, unknown> | undefined,
     pairing: null as ChannelsPairingListResult | null,
     onWhatsAppStart: vi.fn(),
@@ -72,8 +78,8 @@ export function renderWizard(wizard: ChannelWizardState, overrides: Partial<Wiza
         channelOrder: [],
         channelLabels: channel ? { [channel]: props.channelLabel(channel) } : {},
         channels: props.whatsappStatus ? { whatsapp: props.whatsappStatus } : {},
-        channelAccounts: {},
-        channelDefaultAccountId: {},
+        channelAccounts: { whatsapp: props.whatsappAccounts },
+        channelDefaultAccountId: { whatsapp: "default" },
       },
       props.pairing,
       {
@@ -101,6 +107,7 @@ export function renderWizard(wizard: ChannelWizardState, overrides: Partial<Wiza
           toggleSecretVisibility: props.onToggleSecretVisibility,
           answer: props.onAnswer,
           close: props.onClose,
+          whatsappAccountId: () => props.whatsappAccountId,
           allowWhatsApp: props.onWhatsAppAllow,
           openWhatsAppChat: props.onOpenWhatsAppChat,
         },

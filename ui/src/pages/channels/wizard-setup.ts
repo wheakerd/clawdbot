@@ -14,7 +14,7 @@ export function createChannelSetup(deps: {
   retire: () => void;
   startWhatsApp: (force: boolean, accountId: string) => Promise<void>;
   /** Opens the chat where WhatsApp messages continue. */
-  openChat: () => void;
+  openChat: (agentId?: string) => void;
 }) {
   const [fields, setDraft] = createStore<{
     multiselect: unknown[];
@@ -146,9 +146,9 @@ export function createChannelSetup(deps: {
         notify: request.notifySupported,
         bootstrapCommandOwner: false,
       })) !== null,
-    openWhatsAppChat: () => {
+    openWhatsAppChat: (agentId?: string) => {
       close();
-      deps.openChat();
+      deps.openChat(agentId);
     },
     answer: (value: unknown) => {
       void deps.presentWizard(wizard.answer(value));

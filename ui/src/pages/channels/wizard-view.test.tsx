@@ -195,6 +195,54 @@ describe("ChannelWizard", () => {
     expect(view.onOpenWhatsAppChat).toHaveBeenCalledOnce();
   });
 
+  it("waits for the selected account, not the default phone's inbound activity", () => {
+    const done = {
+      phase: "done",
+      channel: "whatsapp",
+      channels: ["whatsapp"],
+      accounts: [{ channel: "whatsapp", accountId: "work" }],
+    } as const;
+    const view = renderWizard(done, {
+      whatsappAccountId: "work",
+      whatsappConnected: true,
+      whatsappConfig: {
+        channels: { whatsapp: { selfChatMode: true, accounts: { work: { selfChatMode: false } } } },
+      },
+      whatsappStatus: { self: { e164: "+15555550123" }, lastMessageAt: 4000 },
+      whatsappAccounts: [{ accountId: "work", lastConnectedAt: 3000, lastInboundAt: 2000 }],
+    });
+    expect(view.container.textContent).toContain("send a WhatsApp message to");
+    expect(view.container.textContent).not.toContain("Your agent got your message");
+    expect(buttonLabels(view.container)).not.toContain("Open chat");
+    view.update({
+      whatsappAccounts: [{ accountId: "work", lastConnectedAt: 3000, lastInboundAt: 5000 }],
+    });
+    expect(view.container.textContent).toContain("Your agent got your message");
+  });
+
+  it("keeps the conversation in WhatsApp when a sender-specific route can change the agent", () => {
+    const done = {
+      phase: "done",
+      channel: "whatsapp",
+      channels: ["whatsapp"],
+      accounts: [],
+    } as const;
+    const view = renderWizard(done, {
+      whatsappConnected: true,
+      whatsappStatus: { lastConnectedAt: 100, lastMessageAt: 200 },
+      whatsappConfig: {
+        bindings: [
+          {
+            agentId: "helper",
+            match: { channel: "whatsapp", peer: { kind: "direct", id: "+15555550123" } },
+          },
+        ],
+      },
+    });
+    expect(view.container.textContent).toContain("Your agent got your message");
+    expect(buttonLabels(view.container)).not.toContain("Open chat");
+  });
+
   it("lets the owner allow the first person who texts a separate number", async () => {
     const done = { phase: "done", channel: "whatsapp", channels: ["whatsapp"], accounts: [] };
     const request = {

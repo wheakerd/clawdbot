@@ -55,6 +55,35 @@ function formatPhone(value: unknown): string | null {
     : null;
 }
 
+// An account-wide assignment identifies one main chat. Sender-specific or competing routes
+// need the actual sender: in those setups the dialog keeps the user in WhatsApp instead.
+function whatsAppSetupChat(
+  config: Record<string, unknown> | null,
+  accountId: string,
+): { agentId?: string } | null {
+  const dmScope = asRecord(config?.session)?.dmScope;
+  if ((dmScope !== undefined && dmScope !== "main") || config?.broadcast) return null;
+  let agent: string | undefined;
+  for (const entry of Array.isArray(config?.bindings) ? config.bindings : []) {
+    const binding = asRecord(entry);
+    const match = asRecord(binding?.match);
+    if (
+      match?.channel !== "whatsapp" ||
+      (match.accountId !== "*" && (match.accountId ?? "default") !== accountId)
+    )
+      continue;
+    if (
+      binding?.type === "acp" ||
+      Object.keys(match).some((key) => key !== "channel" && key !== "accountId") ||
+      typeof binding?.agentId !== "string" ||
+      (agent && agent !== binding.agentId)
+    )
+      return null;
+    agent = binding.agentId;
+  }
+  return { agentId: agent };
+}
+
 /** Links WhatsApp by QR, then waits with the user for the first message to reach the agent. */
 export function WhatsAppSetup(props: { controls: ChannelsProps; accountId: string }) {
   return (
@@ -150,26 +179,33 @@ function WaitingStatus(props: { label: string; children?: string }) {
 }
 
 function WhatsAppFirstMessage(props: { controls: ChannelsProps; accountId: string }) {
-  const status = createMemo(() =>
-    asRecord(props.controls.channels.channelsSnapshot?.channels.whatsapp),
+  const snapshot = () => props.controls.channels.channelsSnapshot;
+  const account = createMemo(() =>
+    snapshot()?.channelAccounts.whatsapp?.find((row) => row.accountId === props.accountId),
   );
-  const phone = createMemo(() => formatPhone(asRecord(status()?.self)?.e164));
+  // The channel summary (including its phone number) describes the default account only.
+  const summary = createMemo(() =>
+    props.accountId === (snapshot()?.channelDefaultAccountId.whatsapp ?? "default")
+      ? asRecord(snapshot()?.channels.whatsapp)
+      : undefined,
+  );
+  const phone = createMemo(() => formatPhone(asRecord(summary()?.self)?.e164));
   const config = createMemo(() =>
     resolveEditableSnapshotConfig(props.controls.config.configSnapshot),
   );
   // Setup recorded whose phone this is; a separate number takes messages from other phones.
-  const separate = createMemo(
-    () => resolveChannelConfigValue(config(), "whatsapp")?.selfChatMode === false,
-  );
-  // With the default DM scope, WhatsApp chats continue the agent's main conversation.
-  const sharesMainChat = createMemo(() => {
-    const dmScope = asRecord(config()?.session)?.dmScope;
-    return dmScope === undefined || dmScope === "main";
+  const separate = createMemo(() => {
+    const channel = resolveChannelConfigValue(config(), "whatsapp");
+    const selected = asRecord(asRecord(channel?.accounts)?.[props.accountId]);
+    return (selected?.selfChatMode ?? channel?.selfChatMode) === false;
   });
+  // With the default DM scope, WhatsApp chats continue the agent's main conversation.
+  const chat = createMemo(() => whatsAppSetupChat(config(), props.accountId));
   // Only a message admitted since this link connected counts; older ones belong to a past link.
   const received = createMemo(() => {
-    const at = status()?.lastMessageAt;
-    const connectedAt = status()?.lastConnectedAt;
+    const selected = account();
+    const at = selected ? selected.lastInboundAt : summary()?.lastMessageAt;
+    const connectedAt = selected ? selected.lastConnectedAt : summary()?.lastConnectedAt;
     return typeof at === "number" && (typeof connectedAt !== "number" || at >= connectedAt);
   });
   const requests = createMemo(() =>
@@ -247,7 +283,7 @@ function WhatsAppFirstMessage(props: { controls: ChannelsProps; accountId: strin
           <span>{t("channels.setup.whatsappReceived")}</span>
           <span class="whatsapp-setup__detail">
             {t(
-              sharesMainChat()
+              chat()
                 ? "channels.setup.whatsappReceivedChat"
                 : "channels.setup.whatsappReceivedWhatsApp",
             )}
@@ -257,19 +293,21 @@ function WhatsAppFirstMessage(props: { controls: ChannelsProps; accountId: strin
       <openclaw-modal-actions class="channels-wizard__footer">
         <button
           type="button"
-          class={["btn", { primary: received() && !sharesMainChat() }]}
+          class={["btn", { primary: received() && !chat() }]}
           onClick={() => props.controls.wizardHost.close()}
         >
           {t("channels.setup.done")}
         </button>
-        <Show when={received() && sharesMainChat()}>
-          <button
-            type="button"
-            class="btn primary"
-            onClick={() => props.controls.wizardHost.openWhatsAppChat()}
-          >
-            {t("channels.setup.whatsappOpenChat")}
-          </button>
+        <Show when={received() && chat()}>
+          {(target) => (
+            <button
+              type="button"
+              class="btn primary"
+              onClick={() => props.controls.wizardHost.openWhatsAppChat(target().agentId)}
+            >
+              {t("channels.setup.whatsappOpenChat")}
+            </button>
+          )}
         </Show>
       </openclaw-modal-actions>
     </>
