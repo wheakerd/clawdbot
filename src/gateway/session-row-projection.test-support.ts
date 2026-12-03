@@ -293,6 +293,7 @@ export function createSessionRowProjectionFixture(params: {
   const projection: SessionRowProjection = {
     readRestoredCompletion: () => undefined,
     readChildVisibility: (...args) => childVisibility.read(...args),
+    readLinkedSubagentWork: childActivity.readLinkedSubagentWork,
     readChildActivity: (record, now, excluded, token) =>
       childActivity.read(record, rowContext, now, excluded, token),
     findUrlCandidates(selection, agentId) {
@@ -320,6 +321,10 @@ export function createSessionRowProjectionFixture(params: {
     async readLookup() {
       throw new Error("Indexed lookup requires a real session row projection");
     },
+    readLinkedWorkParents: (row) =>
+      Array.from(row.parents, (ref) => matching({ key: ref })[0]).filter(
+        (parent) => parent !== undefined,
+      ),
     onSelectionChange: revisions.onSelectionChange,
     onMembershipChange() {},
     onFactsChange: revisions.onFactsChange,
