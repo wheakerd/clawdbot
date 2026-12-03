@@ -34,6 +34,7 @@ import {
 } from "./subagents-panel-activity.ts";
 import {
   SubagentsPanelChildren,
+  type ChildView,
   type SubagentsPanelChildrenSnapshot,
   type SubagentsPanelDepths,
 } from "./subagents-panel-children.ts";
@@ -116,9 +117,9 @@ export class SubagentsPanelData {
     return this.lifetime.promise;
   }
   hasResult = false;
-  nextPageView: SubagentsPanelChildrenSnapshot["nextPageView"];
+  nextPageViews: readonly ChildView[] = [];
   get hasMore(): boolean {
-    return this.nextPageView !== undefined;
+    return this.nextPageViews.length > 0;
   }
   pageError: string | null = null;
   get hasCompleteRoster(): boolean {
@@ -258,8 +259,8 @@ export class SubagentsPanelData {
   async retryPage(): Promise<void> {
     await this.children?.retryPage();
   }
-  async loadMore(): Promise<void> {
-    await this.children?.loadMore();
+  async loadMore(view: ChildView): Promise<void> {
+    await this.children?.loadMore(view);
   }
 
   private childQuery(input: SubagentsPanelInput) {
@@ -369,7 +370,7 @@ export class SubagentsPanelData {
   private applyList(snapshot: SubagentsPanelChildrenSnapshot): void {
     const previous = this.previousRows(snapshot);
     this.selection.accept(snapshot);
-    this.nextPageView = snapshot.nextPageView;
+    this.nextPageViews = snapshot.nextPageViews;
     this.pageError = snapshot.pageError;
     this.loadingMore = snapshot.loadingMore;
     this.loading = snapshot.loading;
@@ -773,7 +774,7 @@ export class SubagentsPanelData {
     }
     this.transferring.clear();
     this.selection.retire();
-    this.nextPageView = undefined;
+    this.nextPageViews = [];
     this.pageError = null;
     this.loadingMore = false;
     this.lifetime.resolve();
