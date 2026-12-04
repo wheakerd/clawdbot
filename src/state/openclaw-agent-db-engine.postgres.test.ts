@@ -729,7 +729,8 @@ it.skipIf(!connection)(
       fixture.invalidate();
       const reopened = fixture.open(agentEngineSchema);
       expect(getPostgresPhysicalFacts(reopened)).toMatchObject({
-        version: 45,
+        version: agentEngineSchema.version,
+        minReader: 44,
         schemaHash: expect.any(String),
       });
       expect(reopened.prepare(retained).all()).toEqual(before);

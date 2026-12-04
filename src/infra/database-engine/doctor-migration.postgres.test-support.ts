@@ -10,7 +10,9 @@ export async function readAgentCatalog(client: Client, schema: string): Promise<
 }
 
 export async function readAgentReferenceCatalog(client: Client, schema: string): Promise<string[]> {
-  // Fresh stores omit the optional floor; the reference models migration-owned metadata.
-  await client.query(`ALTER TABLE "${schema}".openclaw_schema_meta ADD COLUMN min_reader BIGINT`);
+  // Historical upgrades retain this column; fresh stores may already have it.
+  await client.query(
+    `ALTER TABLE "${schema}".openclaw_schema_meta ADD COLUMN IF NOT EXISTS min_reader BIGINT`,
+  );
   return readAgentCatalog(client, schema);
 }
