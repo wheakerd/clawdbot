@@ -37,16 +37,13 @@ function searchTextFor(
 }
 
 function foldQuery(query: TextQuery): TextQuery {
-  switch (query.kind) {
-    case "all":
-    case "any":
-      return { ...query, clauses: query.clauses.map(foldQuery) };
-    case "term":
-    case "phrase":
-      return { ...query, text: foldPostgresSearchLiteral(query.text) };
-    case "contains":
-      return query;
+  if (query.kind === "all" || query.kind === "any") {
+    return { ...query, clauses: query.clauses.map(foldQuery) };
   }
+  if (query.kind === "term" || query.kind === "phrase") {
+    return { ...query, text: foldPostgresSearchLiteral(query.text) };
+  }
+  return query;
 }
 
 function tsquery(
