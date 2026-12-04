@@ -336,6 +336,21 @@ describe.skipIf(!connection)("PostgreSQL session search product flow", () => {
     expect(hits[0]!.snippet).toContain("fix to server.py landed");
     expect(hits[0]!.snippet).not.toContain("Opening");
 
+    // A length-changing fold before the hit would shift the displayed excerpt and its line.
+    await append(
+      "unicode",
+      "unicode-hit",
+      `${"İstanbul; ".repeat(100)}\nВстреча в Москве-Κόσμος сегодня.`,
+    );
+    const found = await search("москве-κοσμοσ", { sessionId: "unicode", includeMatchLines: true });
+    expect(found.hits).toMatchObject([
+      {
+        messageId: "unicode-hit",
+        snippet: expect.stringContaining("Москве-Κόσμος"),
+        matchLines: [1],
+      },
+    ]);
+
     // The real adjacency is past the per-word position limit; the decoy's last
     // two positions collapse into one at the document-wide limit.
     await append("late", "late-hit", `deploy ${"status=ok ".repeat(300)}STÁTUS\nDEGRADED`);
