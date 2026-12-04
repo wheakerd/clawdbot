@@ -293,6 +293,7 @@ describe("Doctor canonical pending-input repair", () => {
           ALTER TABLE session_members DROP COLUMN access;
           ALTER TABLE session_pending_inputs DROP COLUMN end_cause;
           ALTER TABLE session_pending_inputs DROP COLUMN origin_source_json;
+          ALTER TABLE schema_meta DROP COLUMN min_reader;
           PRAGMA user_version = 42;
           UPDATE schema_meta SET schema_version = 42 WHERE meta_key = 'primary';
         `);

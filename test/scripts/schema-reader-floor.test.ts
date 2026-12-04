@@ -450,9 +450,9 @@ it("migrates every SQLite seed through real head admission to the base policy's 
 }, 150_000);
 
 it("fails when fresh and pre-43 stores publish a floor other than the base policy's", () => {
-  // A fresh-store floor one below head: head's fresh and pre-43 publishers now disagree with
-  // the policy, the same mismatch the pre-fix publishers had after an additive bump.
-  const findings = simulate({ strict: 43, fresh: current.agent.version - 1 });
+  // An additive schema bump need not move the actual fresh-store floor.
+  const { strict, fresh } = current.agent.agentReaderFloors!;
+  const findings = simulate({ strict, fresh: fresh - 1 });
   expect(findings.filter((message) => message.includes("(fresh)"))).toHaveLength(1);
   expect(findings.filter((message) => message.includes("(pre-strict)"))).toHaveLength(1);
   expect(findings.some((message) => message.includes("(strict-recorded)"))).toBe(false);
