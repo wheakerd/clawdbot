@@ -2,6 +2,7 @@ import { filterStringEntries } from "@openclaw/normalization-core/string-normali
 import { isSessionBoundaryCommandText } from "../../auto-reply/command-detection.js";
 import type { HistoryEntry } from "../../auto-reply/reply/history.types.js";
 import type { FinalizedMsgContext } from "../../auto-reply/templating.js";
+import type { SessionRecentConversationTurn } from "../../config/sessions/transcript-recent-text.js";
 import {
   readRecentUserAssistantTextForSession,
   readRecentUserAssistantTurnsForSession,
@@ -52,6 +53,50 @@ function mergeableChatWindowEntries(ctx: FinalizedMsgContext) {
   );
 }
 
+function answeredRequests(turns: SessionRecentConversationTurn[]): Map<string, string> {
+  // Accepted steering belongs to the completed run even with intervening user rows.
+  // Without that identity, retain the conservative nearest-user fallback: an
+  // unrelated earlier request must not disappear merely because a later one finished.
+  const answered = new Map<string, string>();
+  const completedRuns = new Set<string>();
+  let replied = false;
+  let unidentifiedReply = false;
+  for (let index = turns.length - 1; index >= 0; index--) {
+    const turn = turns[index]!;
+    if (turn.role === "assistant") {
+      replied ||= turn.isCompletedAnswer === true;
+      if (turn.isCompletedAnswer && turn.runId) {
+        completedRuns.add(turn.runId);
+      }
+      unidentifiedReply ||= turn.isCompletedAnswer === true && !turn.runId;
+      continue;
+    }
+    const runId = turn.steerTargetRunId ?? turn.runId;
+    if (
+      (turn.hasCompletedAnswer ||
+        (replied && (!runId || unidentifiedReply)) ||
+        (runId && completedRuns.has(runId))) &&
+      turn.messageId &&
+      !answered.has(turn.messageId)
+    ) {
+      answered.set(turn.messageId, turn.text);
+    }
+    replied = false;
+    unidentifiedReply = false;
+  }
+  return answered;
+}
+
+function retainUnansweredHistory(history: HistoryEntry[], answered: Map<string, string>) {
+  return history.filter(
+    // Text equality cannot prove that historical attachments are unchanged.
+    (entry) =>
+      !entry.messageId ||
+      Boolean(entry.media?.length) ||
+      answered.get(entry.messageId) !== entry.body.trim(),
+  );
+}
+
 const RECENT_HISTORY_CLOCK_SKEW_MS = 10 * 60_000;
 
 /**
@@ -87,42 +132,9 @@ export async function filterAnsweredChannelHistory(params: {
       : {}),
     includeMessageToolSourceReplies: true,
   });
-  // Accepted steering belongs to the completed run even with intervening user rows.
-  // Without that identity, retain the conservative nearest-user fallback: an
-  // unrelated earlier request must not disappear merely because a later one finished.
-  const answered = new Map<string, string>();
-  const completedRuns = new Set<string>();
-  let replied = false;
-  let unidentifiedReply = false;
-  for (let index = turns.length - 1; index >= 0; index--) {
-    const turn = turns[index]!;
-    if (turn.role === "assistant") {
-      replied ||= turn.isCompletedAnswer === true;
-      if (turn.isCompletedAnswer && turn.runId) {
-        completedRuns.add(turn.runId);
-      }
-      unidentifiedReply ||= turn.isCompletedAnswer === true && !turn.runId;
-      continue;
-    }
-    const runId = turn.steerTargetRunId ?? turn.runId;
-    if (
-      ((replied && (!runId || unidentifiedReply)) || (runId && completedRuns.has(runId))) &&
-      turn.messageId &&
-      !answered.has(turn.messageId)
-    ) {
-      answered.set(turn.messageId, turn.text);
-    }
-    replied = false;
-    unidentifiedReply = false;
-  }
+  const answered = answeredRequests(turns);
   if (answered.size > 0) {
-    return history.filter(
-      // Text equality cannot prove that historical attachments are unchanged.
-      (entry) =>
-        !entry.messageId ||
-        Boolean(entry.media?.length) ||
-        answered.get(entry.messageId) !== entry.body.trim(),
-    );
+    return retainUnansweredHistory(history, answered);
   }
   return history;
 }
@@ -169,15 +181,27 @@ export async function mergeSessionTranscriptContext(params: {
     !options?.chatWindow &&
     (params.ctx.SessionKey ?? params.sessionKey) === params.sessionKey
   ) {
+    if (params.ctx.InboundHistory?.length) {
+      params.ctx.InboundHistory = await filterAnsweredChannelHistory({
+        ...params,
+        agentId,
+        history: params.ctx.InboundHistory,
+      });
+    }
     return;
   }
-  const turns = await readRecentUserAssistantTextForSession({
+  const pendingHistory = windows.length === 0 && options?.chatWindow !== true;
+  const readTurns = pendingHistory
+    ? readRecentUserAssistantTurnsForSession
+    : readRecentUserAssistantTextForSession;
+  const turns: SessionRecentConversationTurn[] = await readTurns({
     agentId,
     sessionKey: params.sessionKey,
     storePath: params.storePath,
     limit,
     // A session-generated window must retain delivered close-outs alongside
     // their questions. Native channel windows already own their delivery history.
+    ...(pendingHistory ? { includeMessageToolSourceReplies: true } : {}),
     ...(windows.length === 0 && options?.chatWindow === true
       ? {
           includeCronDirectDeliveryContext: true,
@@ -190,24 +214,33 @@ export async function mergeSessionTranscriptContext(params: {
       : {}),
     ...(options?.minTimestampMs !== undefined ? { minTimestampMs: options.minTimestampMs } : {}),
   });
+  const answered = pendingHistory ? answeredRequests(turns) : new Map<string, string>();
+  if (answered.size > 0) {
+    params.ctx.InboundHistory = retainUnansweredHistory(params.ctx.InboundHistory ?? [], answered);
+  }
   const labels = options?.senderLabels ?? { assistant: "Assistant", user: "User" };
-  const transcript = turns.map((turn) => {
-    const item: TranscriptMessage = {
-      entry: {
-        sender: `${labels[turn.role]}${turn.sourceChannel ? ` (${turn.sourceChannel})` : ""}`,
-        body: turn.text,
-      },
-      role: turn.role,
-    };
-    if (turn.id) {
-      item.transcriptId = turn.id;
-      item.entry.messageId = `session:${turn.id}`;
-    }
-    if (turn.timestamp !== undefined) {
-      item.entry.timestamp = turn.timestamp;
-    }
-    return item;
-  });
+  const transcript = turns
+    .filter(
+      (turn) =>
+        turn.role !== "user" || !turn.messageId || answered.get(turn.messageId) !== turn.text,
+    )
+    .map((turn) => {
+      const item: TranscriptMessage = {
+        entry: {
+          sender: `${labels[turn.role]}${turn.sourceChannel ? ` (${turn.sourceChannel})` : ""}`,
+          body: turn.text,
+        },
+        role: turn.role,
+      };
+      if (turn.id) {
+        item.transcriptId = turn.id;
+        item.entry.messageId = `session:${turn.id}`;
+      }
+      if (turn.timestamp !== undefined) {
+        item.entry.timestamp = turn.timestamp;
+      }
+      return item;
+    });
   if (transcript.length === 0) {
     return;
   }
