@@ -615,6 +615,7 @@ export async function deliverOutboundPayloadsCore(
           err = rejection;
         }
       }
+      const queueFailure = err instanceof OutboundDeliveryError && err.stage === "queue";
       const failedPayloadResults = results.slice(payloadResultStartIndex);
       adoptSuccessfulResultsSince(payloadResultStartIndex);
       if (effectivePayload && failedPayloadResults.length > 0) {
@@ -633,7 +634,7 @@ export async function deliverOutboundPayloadsCore(
         sentBeforeError:
           failedPayloadResults.length > 0 ||
           payloadEvidence.suppressionReason === "adapter_returned_no_identity",
-        stage: "platform_send",
+        stage: queueFailure ? "queue" : "platform_send",
         results: failedPayloadResults,
       });
       finishDeliveryDiagnostics({ error: err });
@@ -648,7 +649,7 @@ export async function deliverOutboundPayloadsCore(
           ? { messageId: failedPayloadResults.at(-1)!.messageId }
           : {}),
       });
-      if (!params.bestEffort) {
+      if (queueFailure || !params.bestEffort) {
         throw err instanceof OutboundDeliveryError
           ? err
           : new OutboundDeliveryError(formatErrorMessage(err), {
