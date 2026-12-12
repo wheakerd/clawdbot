@@ -70,9 +70,7 @@ function answeredRequests(turns: SessionRecentConversationTurn[]): Map<string, s
     }
     const runId = turn.steerTargetRunId ?? turn.runId;
     if (
-      (turn.hasCompletedAnswer ||
-        (replied && (!runId || unidentifiedReply)) ||
-        (runId && completedRuns.has(runId))) &&
+      ((replied && (!runId || unidentifiedReply)) || (runId && completedRuns.has(runId))) &&
       turn.messageId &&
       !answered.has(turn.messageId)
     ) {
