@@ -95,6 +95,7 @@ vi.mock("../runtime/registry.js", () => ({
   getAcpRuntimeBackend: (backendId?: string) => hoistedMocks.getAcpRuntimeBackendMock(backendId),
   requireAcpRuntimeBackend: (backendId?: string) =>
     hoistedMocks.requireAcpRuntimeBackendMock(backendId),
+  resolveAcpRuntimeBackendOwner: () => undefined,
 }));
 
 export const hoisted = hoistedMocks;

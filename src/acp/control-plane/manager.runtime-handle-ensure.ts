@@ -47,7 +47,10 @@ import {
 
 export async function ensureManagerRuntimeHandle(
   params: Parameters<EnsureManagerRuntimeHandle>[0] & {
-    deps: Pick<AcpSessionManagerDeps, "requireRuntimeBackend" | "loadSessionEntryAsync">;
+    deps: Pick<
+      AcpSessionManagerDeps,
+      "requireRuntimeBackend" | "resolveRuntimeBackendOwner" | "loadSessionEntryAsync"
+    >;
     runtimeHandles: ManagerRuntimeHandleCache;
     writeSessionMeta: WriteManagerSessionMeta;
   },
@@ -108,6 +111,7 @@ export async function ensureManagerRuntimeHandle(
   ).trim();
   const backend = params.deps.requireRuntimeBackend(configuredBackend || undefined);
   const runtime = backend.runtime;
+  const ownerPluginId = params.deps.resolveRuntimeBackendOwner(backend);
   assertAcpRuntimeOwnerSupport(runtime, params);
   const cached = params.runtimeHandles.get(params);
   if (cached) {
@@ -142,6 +146,7 @@ export async function ensureManagerRuntimeHandle(
         runtime: cached.runtime,
         handle: cached.handle,
         meta: params.meta,
+        ownerPluginId,
       };
     }
     await params.runtimeHandles.close({
@@ -373,6 +378,7 @@ export async function ensureManagerRuntimeHandle(
       runtime,
       handle: nextHandle,
       meta: nextMeta,
+      ownerPluginId,
     };
   } catch (error) {
     // Ensure can reopen backend-owned state; task/binding loss grants no right to discard it.

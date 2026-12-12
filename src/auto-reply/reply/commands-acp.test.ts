@@ -67,6 +67,7 @@ vi.mock("../../gateway/call.js", () => ({
 vi.mock("../../acp/runtime/registry.js", () => ({
   requireAcpRuntimeBackend: hoisted.requireAcpRuntimeBackendMock,
   getAcpRuntimeBackend: hoisted.getAcpRuntimeBackendMock,
+  resolveAcpRuntimeBackendOwner: () => undefined,
 }));
 
 vi.mock("../../acp/runtime/session-meta.js", async (importOriginal) => ({
