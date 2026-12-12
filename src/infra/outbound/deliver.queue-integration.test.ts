@@ -5,6 +5,7 @@ import { createDeferred } from "../../../test/helpers/promise.js";
 import type { TrustedMessageAuditEvent } from "../../audit/message-audit-events.js";
 import { onTrustedMessageAuditEventForTest as onTrustedMessageAuditEvent } from "../../audit/message-audit-events.test-support.js";
 import { chunkText } from "../../auto-reply/chunk.js";
+import { sendDurableMessageBatchCore } from "../../channels/message/send.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import { createEmptyPluginRegistry } from "../../plugins/registry.js";
 import { resetPluginRuntimeStateForTest, setActivePluginRegistry } from "../../plugins/runtime.js";
@@ -113,17 +114,23 @@ describe("durable outbound queue delivery", () => {
     const marker = vi.spyOn(queueStorage, "markDeliveryPlatformSendAttemptStarted");
     try {
       marker.mockRejectedValueOnce(new Error("marker unavailable"));
-      await expect(
-        deliverMatrix({
-          payloads: [{ text: "first" }, { text: "second" }],
-          deps: { matrix: sendMatrix },
-          deliveryIntentId,
-          bestEffort: true,
-          reusePendingDeliveryIntent: true,
-          queuePolicy: "best_effort",
-          completionRetention: boundedCronCompletionRetention,
-        }),
-      ).rejects.toThrow("marker unavailable");
+      const result = await sendDurableMessageBatchCore({
+        cfg: {},
+        channel: "matrix",
+        to: "!room:example",
+        payloads: [{ text: "first" }, { text: "second" }],
+        deps: { matrix: sendMatrix },
+        deliveryIntentId,
+        bestEffort: true,
+        reusePendingDeliveryIntent: true,
+        durability: "best_effort",
+        completionRetention: boundedCronCompletionRetention,
+      });
+      expect(result).toMatchObject({
+        status: "failed",
+        stage: "queue",
+        payloadOutcomes: [{ index: 0, status: "failed", stage: "queue", sentBeforeError: false }],
+      });
       expect(status()).toBe("pending");
       expect(sendMatrix).not.toHaveBeenCalled();
       marker.mockRejectedValueOnce(new Error("marker unavailable"));
