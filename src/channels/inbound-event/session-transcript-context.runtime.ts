@@ -53,36 +53,16 @@ function mergeableChatWindowEntries(ctx: FinalizedMsgContext) {
   );
 }
 
-function answeredRequests(turns: SessionRecentConversationTurn[]): Map<string, string> {
+function retainUnansweredHistory(history: HistoryEntry[], turns: SessionRecentConversationTurn[]) {
   const answered = new Map<string, string>();
-  const completedRuns = new Set<string>();
-  let replied = false;
-  let unidentifiedReply = false;
-  for (let index = turns.length - 1; index >= 0; index--) {
-    const turn = turns[index]!;
-    if (turn.role === "assistant") {
-      replied ||= turn.isCompletedAnswer === true;
-      if (turn.isCompletedAnswer && turn.runId) {
-        completedRuns.add(turn.runId);
-      }
-      unidentifiedReply ||= turn.isCompletedAnswer === true && !turn.runId;
-      continue;
-    }
-    const runId = turn.steerTargetRunId ?? turn.runId;
-    if (
-      ((replied && (!runId || unidentifiedReply)) || (runId && completedRuns.has(runId))) &&
-      turn.messageId &&
-      !answered.has(turn.messageId)
-    ) {
+  for (const turn of turns) {
+    if (turn.isAnswered && turn.messageId) {
       answered.set(turn.messageId, turn.text);
     }
-    replied = false;
-    unidentifiedReply = false;
   }
-  return answered;
-}
-
-function retainUnansweredHistory(history: HistoryEntry[], answered: Map<string, string>) {
+  if (answered.size === 0) {
+    return history;
+  }
   return history.filter(
     (entry) =>
       !entry.messageId ||
@@ -115,11 +95,7 @@ export async function filterAnsweredChannelHistory(params: {
       : {}),
     includeMessageToolSourceReplies: true,
   });
-  const answered = answeredRequests(turns);
-  if (answered.size > 0) {
-    return retainUnansweredHistory(history, answered);
-  }
-  return history;
+  return retainUnansweredHistory(history, turns);
 }
 
 export async function mergeSessionTranscriptContext(params: {
@@ -139,24 +115,17 @@ export async function mergeSessionTranscriptContext(params: {
     return;
   }
   const agentId = params.agentId?.trim() || parseAgentSessionKey(params.sessionKey)?.agentId;
-  if (options?.historyKind === "recent") {
-    if (agentId && params.ctx.InboundHistory?.length) {
-      params.ctx.InboundHistory = await filterAnsweredChannelHistory({
-        ...params,
-        agentId,
-        history: params.ctx.InboundHistory,
-      });
-    }
-    return;
-  }
   if (!agentId) {
+    if (options?.historyKind === "recent") {
+      return;
+    }
     throw new Error("Session transcript context requires an agent owner.");
   }
   const windows = mergeableChatWindowEntries(params.ctx);
+  const pendingHistory = windows.length === 0 && !options?.chatWindow;
   if (
-    windows.length === 0 &&
-    !options?.chatWindow &&
-    (params.ctx.SessionKey ?? params.sessionKey) === params.sessionKey
+    options?.historyKind === "recent" ||
+    (pendingHistory && (params.ctx.SessionKey ?? params.sessionKey) === params.sessionKey)
   ) {
     if (params.ctx.InboundHistory?.length) {
       params.ctx.InboundHistory = await filterAnsweredChannelHistory({
@@ -167,7 +136,6 @@ export async function mergeSessionTranscriptContext(params: {
     }
     return;
   }
-  const pendingHistory = windows.length === 0 && options?.chatWindow !== true;
   const readTurns = pendingHistory
     ? readRecentUserAssistantTurnsForSession
     : readRecentUserAssistantTextForSession;
@@ -189,17 +157,12 @@ export async function mergeSessionTranscriptContext(params: {
       : {}),
     ...(options?.minTimestampMs !== undefined ? { minTimestampMs: options.minTimestampMs } : {}),
   });
-  const answered = pendingHistory ? answeredRequests(turns) : new Map<string, string>();
-  if (answered.size > 0) {
-    params.ctx.InboundHistory = retainUnansweredHistory(params.ctx.InboundHistory ?? [], answered);
+  if (pendingHistory && params.ctx.InboundHistory?.length) {
+    params.ctx.InboundHistory = retainUnansweredHistory(params.ctx.InboundHistory, turns);
   }
   const labels = options?.senderLabels ?? { assistant: "Assistant", user: "User" };
   const transcript = turns
-    .filter(
-      (turn) =>
-        turn.text.length > 0 &&
-        (turn.role !== "user" || !turn.messageId || answered.get(turn.messageId) !== turn.text),
-    )
+    .filter((turn) => turn.text.length > 0 && !turn.isAnswered)
     .map((turn) => {
       const item: TranscriptMessage = {
         entry: {
