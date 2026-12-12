@@ -415,7 +415,10 @@ export async function monitorWebChannel(
             match:
               entry.channel === "whatsapp" &&
               normalizeReconnectAccountId(entry.accountId) === normalizedAccountId,
-            bypassBackoff: mode === "reconnect" && isNoListenerReconnectError(entry.lastError),
+            bypassBackoff:
+              mode === "reconnect" &&
+              (entry.connectionRetryAt !== undefined ||
+                isNoListenerReconnectError(entry.lastError)),
           }),
         }).catch((err: unknown) => {
           reconnectLogger.warn(
