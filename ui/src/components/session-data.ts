@@ -131,6 +131,10 @@ export class SessionDataOwner implements SessionCatalogDataOwner {
     return this.loadingRoster === "failed";
   }
 
+  get rosterListQuery(): SessionListScope | undefined {
+    return this.roster?.listQuery;
+  }
+
   get rosterSnapshot() {
     return this.roster?.snapshot;
   }
@@ -272,7 +276,11 @@ export class SessionDataOwner implements SessionCatalogDataOwner {
     if (roster) {
       publishSidebarSessionList(this, { ...roster, agentId: null });
     }
-    if (!this.active || !this.inputs.navigationVisible || this.renderFrame !== undefined) {
+    if (!this.active) {
+      return;
+    }
+    this.context.unreadBadge?.report(this.inputs);
+    if (!this.inputs.navigationVisible || this.renderFrame !== undefined) {
       return;
     }
     const publish = () => {
@@ -326,7 +334,9 @@ export class SessionDataOwner implements SessionCatalogDataOwner {
       return;
     }
     this.synchronizeOwnerSessionCounts();
-    const showRoster = this.inputs.sidebarAgentsMode === "roster" && this.sessionLineageVisible;
+    const showRoster =
+      this.inputs.sidebarAgentsMode === "roster" &&
+      (this.sessionLineageVisible || this.context.unreadBadge?.active === true);
     if (!showRoster) {
       this.loadingRoster = undefined;
     } else if (!this.readRoster && !this.loadingRoster) {

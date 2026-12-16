@@ -250,6 +250,11 @@ class RosterActivityStore {
     }
   }
 
+  /** The list behind this roster, for owners that keep it current in the background. */
+  get listQuery(): SessionListScope | undefined {
+    return this.binding?.query;
+  }
+
   private visible() {
     return typeof document === "undefined" || document.visibilityState !== "hidden";
   }
