@@ -366,14 +366,15 @@ export function normalizeChatSendRequest(params: {
   if (p.retryAbortedAttempt && !p.requireIdle) {
     return reject("Retrying a stopped attempt requires idle admission.");
   }
+  const targetPrecondition = captureSessionWorkTarget(p);
   if (
     p.requireIdle &&
     (!ordinaryChat ||
       params.activeSteer ||
       providerReview ||
       p.queueMode ||
-      !p.expectedSessionId?.trim() ||
-      p.sessionId !== p.expectedSessionId ||
+      !p.sessionId?.trim() ||
+      !targetPrecondition?.matches({ sessionId: p.sessionId }) ||
       !p.expectedLeafEntryId?.trim())
   ) {
     return reject("Idle admission requires an anchored ordinary message.");
@@ -412,7 +413,6 @@ export function normalizeChatSendRequest(params: {
   const modelMessage = workContext
     ? [rawMessage, formatChatWorkContext(workContext.snapshot)].filter(Boolean).join("\n\n")
     : rawMessage;
-  const targetPrecondition = captureSessionWorkTarget(p);
   const requestInput = p.requireIdle
     ? stableStringify({
         ...p,

@@ -36,7 +36,7 @@ import { ExpectedProfileMismatchError } from "../expected-profile.js";
 import { SessionMutationAuthorizationChangedError } from "../session-mutation-authorization-error.js";
 import { captureGatewayClientUploadCommitGuard } from "../upload-policy.js";
 import { formatForLog } from "../ws-log.js";
-import { readPreRegisteredRun, writePreRegisteredChatAbort } from "./chat-abort-authorization.js";
+import { writePreRegisteredChatAbort } from "./chat-abort-authorization.js";
 import { broadcastChatError } from "./chat-broadcast.js";
 import { CHAT_SESSION_BUSY, respondChatSendAdmissionError } from "./chat-send-admission-errors.js";
 import {
@@ -171,7 +171,7 @@ export function respondChatSendWorkAdmissionFailure(
   admission: {
     attemptId: string;
     lifecycleGeneration: string;
-    pendingReservation: ReturnType<typeof readPreRegisteredRun>;
+    pendingReservation: Parameters<typeof writePreRegisteredChatAbort>[0]["reservation"];
     requestIdentity?: string;
     runAbort: ReturnType<typeof registerChatAbortController>;
   },
@@ -202,7 +202,7 @@ export function respondChatSendWorkAdmissionFailure(
         stopReason,
         attemptId: admission.attemptId,
         admission: params,
-        clearedReservation: pending,
+        reservation: pending,
         requestIdentity: admission.requestIdentity,
       });
     }

@@ -35,7 +35,12 @@ import {
   scheduleChatOutboxRetry,
   settleChatOutboxRetry,
 } from "./chat-outbox-retry.ts";
-import { collectChatOutboxes, readChatOutboxLane } from "./chat-outbox-scopes.ts";
+import {
+  captureOfflineDelivery,
+  collectChatOutboxes,
+  noteRecoveryPane,
+  readChatOutboxLane,
+} from "./chat-outbox-scopes.ts";
 import { chatProviderReviewRow, holdProviderReviewQueuedInputs } from "./chat-provider-review.ts";
 import { parkedChatQueueRows } from "./chat-queue-pause.ts";
 import { readQueuedMessageById, updateQueuedMessage } from "./chat-queue.ts";
@@ -427,7 +432,7 @@ async function drainStoredChatOutbox(
     const pendingOptions = lane.pendingOptions.get(item.id);
     const offline =
       storedItem.offlineTarget && storedItem.sendAttempts === 0
-        ? chatOutboxOwner(host).captureOfflineDelivery(host, scope)
+        ? captureOfflineDelivery(host, scope)
         : undefined;
     const transferOfflineHead = () => {
       const next = offline?.resolve();
@@ -563,7 +568,7 @@ export async function scheduleStoredChatOutboxDrain(
   storedChatOutboxLanes.set(client, lanes);
   const candidateOwnsScope = visibleSessionMatches(host, scope.sessionKey, scope.agentId);
   if (candidateOwnsScope) {
-    chatOutboxOwner(host).noteRecoveryPane(host);
+    noteRecoveryPane(host);
   }
   const existing = lanes.get(key);
   if (existing) {

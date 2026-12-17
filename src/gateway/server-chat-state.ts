@@ -1,4 +1,5 @@
 import type { AgentPlanStep } from "../channels/streaming.js";
+import type { captureSessionEntryView } from "../config/sessions/session-entry-view.js";
 import type { AgentEventPayload, AgentAssistantSourceReceipt } from "../infra/agent-events.js";
 import type { ChatRef } from "../sessions/chat-ref.js";
 import type { ChatCanvasBlock } from "./chat-display-projection.canvas.js";
@@ -44,9 +45,7 @@ export type ChatAbortMarker = {
   unadmitted?: {
     attemptId: string;
     chat: ChatRef;
-    sessionId: string;
-    lifecycleRevision?: string;
-    leaf: string;
+    view: ReturnType<typeof captureSessionEntryView>;
     response: DedupeEntry;
   };
 };

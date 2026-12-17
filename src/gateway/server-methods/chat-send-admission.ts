@@ -451,9 +451,7 @@ export async function admitChatSend(
         }
         if (
           retrying &&
-          (latestEntry?.lifecycleRevision !== retrying.lifecycleRevision ||
-            !comparison ||
-            comparison.submitted)
+          (!retrying.view.matches(latestEntry) || !comparison || comparison.submitted)
         ) {
           throw new Error(CHAT_SESSION_BUSY);
         }
@@ -579,8 +577,7 @@ export async function admitChatSend(
       interruptedActiveRun = preparedInterrupt.interrupt();
     }
   } catch (err) {
-    const pendingReservationAtFailure = reservation.read();
-    reservation.clear();
+    const pendingReservationAtFailure = reservation.clear();
     admittedRunAbort.cleanup();
     gatewayWorkAdmission?.release();
     releaseCapturedOperator();

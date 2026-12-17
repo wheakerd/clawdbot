@@ -699,7 +699,10 @@ export async function handleSendChat(
       host,
       queued,
       {
-        yieldToInput: admittedDurably && Boolean(submissionAction) && !queued.offlineTarget,
+        yieldToInput:
+          admittedDurably &&
+          Boolean(submissionAction) &&
+          (!queued.offlineTarget || !host.connected),
         isCurrent: () => submissionOwnerIsCurrent() && submittedConnectionIsCurrent(),
         allowActiveRunSend,
         pendingSettings,

@@ -2,6 +2,7 @@ import { normalizeOptionalString } from "@openclaw/normalization-core/string-coe
 import { assertAdmittedRunOperatorAuthority } from "../../agents/admitted-run-context.js";
 import type { SubagentRequestSessionOrigin } from "../../agents/subagents/registry/subagent-exec-request-ownership.js";
 import { readGoalStarter } from "../../auto-reply/reply/goal-continuation.js";
+import { captureSessionEntryView } from "../../config/sessions/session-entry-view.js";
 import { composeSessionSourceAssertion } from "../../config/sessions/session-source-authority.js";
 import type { SessionEntry } from "../../config/sessions/types.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
@@ -325,7 +326,7 @@ export function writePreRegisteredChatAbort(params: {
   attemptId?: string;
   requestIdentity?: string;
   admission?: Pick<ChatSendPreAdmissionParams, "request" | "session">;
-  clearedReservation?: PreRegisteredAgentRun;
+  reservation?: PreRegisteredAgentRun & { owned: boolean };
 }) {
   const pendingKey = pendingChatSendDedupeKey(params.runId);
   const pendingEntry = params.context.dedupe.get(pendingKey);
@@ -345,13 +346,12 @@ export function writePreRegisteredChatAbort(params: {
   const entry = { ts: endedAt, ok: true, payload, ...(requestIdentity ? { requestIdentity } : {}) };
   const marker = createChatAbortMarker(endedAt);
   const { request, session } = params.admission ?? {};
-  const pending = pendingEntry
-    ? readPreRegisteredRun({ key: pendingKey, entry: pendingEntry })
-    : params.clearedReservation;
+  const pending = params.reservation;
   if (
     isPreAdmissionRetryStopReason(params.stopReason) &&
     params.attemptId &&
-    pending?.runId === params.runId &&
+    pending?.owned &&
+    (!pendingEntry || pendingEntry.payload === pending.payload) &&
     pending.payload.attemptId === params.attemptId &&
     request?.p.requireIdle &&
     request.p.expectedLeafEntryId &&
@@ -359,15 +359,15 @@ export function writePreRegisteredChatAbort(params: {
     requestIdentity === request.requestIdentity &&
     session?.entry?.sessionId &&
     pending.sessionKey === session.sessionKey &&
-    pending.payload.sessionId === session.entry.sessionId &&
+    typeof pending.payload.sessionId === "string" &&
+    request.targetPrecondition?.matches({ sessionId: pending.payload.sessionId }) &&
+    request.targetPrecondition.matches(session.entry) &&
     !params.context.dedupe.has(`chat:${params.runId}`)
   ) {
     marker.unadmitted = {
       attemptId: params.attemptId,
       chat: chatRef(session),
-      sessionId: session.entry.sessionId,
-      lifecycleRevision: session.entry.lifecycleRevision,
-      leaf: request.p.expectedLeafEntryId,
+      view: captureSessionEntryView(session.entry, ["sessionId", "lifecycleRevision"]),
       response: entry,
     };
   }

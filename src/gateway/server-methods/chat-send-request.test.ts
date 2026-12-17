@@ -281,6 +281,7 @@ it.each([
   { fastMode: true },
   { fastAutoOnSeconds: 10 },
   { timeoutMs: 0 },
+  { expectedLeafEntryId: "another-branch" },
   { expectedSessionRoutingContract: "other" },
   { expectedPermissionMode: null },
   { expectedToolOverrides: null },

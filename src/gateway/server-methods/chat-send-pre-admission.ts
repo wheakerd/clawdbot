@@ -29,6 +29,7 @@ import { readChatSendDedupeResponse } from "./chat-send-reservation.js";
 import {
   chatSendRequestConflictError,
   compareChatSendSubmittedInput,
+  matchesChatSendRetryComparison,
   readChatSendRetryComparison,
   respondRecordedChatSend,
   type ChatSendRetryComparison,
@@ -230,15 +231,13 @@ export function respondChatSendRetry(
       stopped?.response === cached &&
       params.request.p.requireIdle &&
       params.request.requestIdentity === cached.requestIdentity &&
-      params.request.p.expectedLeafEntryId === stopped.leaf &&
       comparison &&
       !comparison.submitted &&
-      comparison.clientRunId === clientRunId &&
-      comparison.agentId === stopped.chat.agentId &&
-      comparison.storePath === stopped.chat.storePath &&
-      comparison.sessionKey === stopped.chat.sessionKey &&
-      comparison.sessionId === stopped.sessionId &&
-      comparison.lifecycleRevision === stopped.lifecycleRevision &&
+      matchesChatSendRetryComparison(session, comparison) &&
+      session.agentId === stopped.chat.agentId &&
+      session.storePath === stopped.chat.storePath &&
+      session.sessionKey === stopped.chat.sessionKey &&
+      stopped.view.matches(session.entry) &&
       !context.dedupe.has(pendingChatSendKey) &&
       !getRpcSourceForGateway(clientRunId, context.resolveGatewayContext)
     ) {
