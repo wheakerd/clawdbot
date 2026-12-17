@@ -11,6 +11,15 @@ export const CORE_GATEWAY_METHOD_SPECS_APPENDED = [
   ["openclawId.people", "openclaw-id", "operator.admin", "2026.11"],
   ["openclawId.authority", "openclaw-id", "operator.admin", "2026.11", CONTROL_PLANE_WRITE],
   ["openclawId.account", "openclaw-id", "operator.read", "2026.11"],
+  ["openclawId.enrollment.pending", "openclaw-id", "operator.admin", "2026.12"],
+  [
+    "openclawId.enrollment.approve",
+    "openclaw-id",
+    "operator.admin",
+    "2026.12",
+    CONTROL_PLANE_WRITE,
+  ],
+  ["openclawId.reset", "openclaw-id", "operator.admin", "2026.12", CONTROL_PLANE_WRITE],
   ["chat.steerNow", "chat", "operator.write", "2026.11", OWN_SESSION_WRITE],
   ["toolUsage.status", "tool-usage", "operator.admin", "2026.11"],
   ["toolUsage.import", "tool-usage", "operator.admin", "2026.11", CONTROL_PLANE_WRITE],
@@ -47,4 +56,12 @@ export const CORE_GATEWAY_METHOD_SPECS_APPENDED = [
   ["talk.dictation.recovery", "talk", "operator.talk", "2026.12"],
   ["sessions.trajectoryArchive.status", "sessions-trajectory-archive", "operator.admin", "2026.12"],
   ["sessions.trajectoryArchive.ack", "sessions-trajectory-archive", "operator.admin", "2026.12"],
+  ["cron.listSuspended", "cron", "operator.cron", "2026.12", PROFILE_DEPENDENT],
+  [
+    "cron.reauthorize",
+    "cron",
+    "operator.cron",
+    "2026.12",
+    { ...CONTROL_PLANE_WRITE, ...PROFILE_DEPENDENT },
+  ],
 ] as const satisfies readonly CoreGatewayMethodSpecRow[];
