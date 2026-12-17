@@ -25,8 +25,10 @@ import {
   type captureChatOutboxAdmission,
   type ChatComposerScope,
 } from "../../lib/chat/outbox-store.ts";
+import { visibleSessionMatches } from "../../lib/sessions/navigation.ts";
 import { resolveUiConversationIdentity } from "../../lib/sessions/session-key.ts";
 import { getChatAttachmentDataUrl } from "./attachment-payload-store.ts";
+import { captureChatConnectionOwner } from "./chat-connection-owner.ts";
 import { retireChatFailureInMemory } from "./chat-failure-evidence.ts";
 import { ChatOutboxAdmissions } from "./chat-outbox-admissions.ts";
 import {
@@ -48,6 +50,7 @@ import {
   type ChatOutboxReloadBinding,
   type CapturedChatOutboxInput,
 } from "./chat-outbox-reload-recovery.ts";
+import type { ChatHost } from "./chat-send-contract.ts";
 import {
   type StoredChatQueueReplacement,
   admitStoredChatComposerQueueItemResult,
@@ -313,7 +316,9 @@ class ChatOutboxGatewayOwner {
       if (outboxOwnerKey(pane) !== this.ownerGatewayKey) {
         continue;
       }
-      subscriptions.get(pane)!.owner = this;
+      const subscription = subscriptions.get(pane)!;
+      subscription.owner = this;
+      subscription.recovery = undefined;
       previous.retireHost(pane);
       hostOwners.delete(pane);
       pane.chatQueue = [];
@@ -349,8 +354,44 @@ class ChatOutboxGatewayOwner {
       if (subscriptions.get(host) !== subscription) {
         return;
       }
-      subscriptions.delete(host);
+      subscriptions.set(host, null);
       subscription.owner.detach(host);
+    };
+  }
+  noteRecoveryPane(host: ChatHost): void {
+    const subscription = subscriptions.get(host);
+    if (subscription?.owner === this && !subscription.recovery?.isCurrent()) {
+      subscription.recovery = { host, isCurrent: captureChatConnectionOwner(host) };
+    }
+  }
+  captureOfflineDelivery(host: ChatHost, { sessionKey, agentId }: Scope) {
+    const { ownerGatewayKey } = this;
+    const client = host.client;
+    const connectionIsCurrent = captureChatConnectionOwner(host);
+    const matches = (pane: ChatHost) =>
+      pane.client === client &&
+      outboxOwnerKey(pane) === ownerGatewayKey &&
+      visibleSessionMatches(pane, sessionKey, agentId);
+    const attached = () =>
+      subscriptions.get(host) !== null &&
+      connectionIsCurrent() &&
+      outboxOwnerKey(host) === ownerGatewayKey;
+    const ownsView = () => attached() && visibleSessionMatches(host, sessionKey, agentId);
+    const resolve = () => {
+      if (ownsView()) {
+        return host;
+      }
+      for (const pane of owners.get(ownerGatewayKey)?.panes ?? []) {
+        const candidate = subscriptions.get(pane)?.recovery;
+        if (candidate?.isCurrent() && matches(candidate.host)) {
+          return candidate.host;
+        }
+      }
+      return undefined;
+    };
+    return {
+      isCurrent: matches(host) ? ownsView : () => attached() && !resolve(),
+      resolve,
     };
   }
   private reconcile(host: Host, state: HostProjection): void {
@@ -590,17 +631,12 @@ class ChatOutboxGatewayOwner {
   anyPane(matches: (host: Host) => boolean): boolean {
     return [...this.panes].some(matches);
   }
-  hasPendingSubmission(scope: Scope, item: ChatQueueItem): boolean {
+  hasPendingSubmission(scope: Scope, item: ChatQueueItem, wake?: () => void): boolean {
     const live = this.readLive(storedChatOutboxScopeKey(scope), item.id, item);
-    return Boolean(live?.submissionIsCurrent);
-  }
-  deferSubmissionWake(scope: Scope, item: ChatQueueItem, wake: () => void): boolean {
-    const live = this.readLive(storedChatOutboxScopeKey(scope), item.id, item);
-    if (!live?.submissionIsCurrent) {
-      return false;
+    if (live?.submissionIsCurrent && wake) {
+      live.onSubmissionReleased = wake;
     }
-    live.onSubmissionReleased = wake;
-    return true;
+    return Boolean(live?.submissionIsCurrent);
   }
   needsReview(scope: Scope, item: ChatQueueItem): boolean {
     const key = storedChatOutboxScopeKey(scope);
@@ -701,7 +737,11 @@ const owners = new Map<string, ChatOutboxGatewayOwner>();
 const hostOwners = new WeakMap<Host, ChatOutboxGatewayOwner>();
 const subscriptions = new WeakMap<
   Composer,
-  { owner: ChatOutboxGatewayOwner; onDiscard?: (item: ChatQueueItem) => void }
+  {
+    owner: ChatOutboxGatewayOwner;
+    onDiscard?: (item: ChatQueueItem) => void;
+    recovery?: { host: ChatHost; isCurrent: () => boolean };
+  } | null
 >();
 export function chatOutboxOwner(host: Composer): ChatOutboxGatewayOwner {
   const key = outboxOwnerKey(host);

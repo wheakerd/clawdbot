@@ -14,6 +14,7 @@ import {
   createToolEventRecipientRegistry,
   type ChatRunToolRecipientState,
 } from "./server-chat-tool-recipients.js";
+import type { DedupeEntry } from "./server-shared.js";
 
 export type ChatRunTiming = {
   ackedAtMs: number;
@@ -40,6 +41,14 @@ export type ChatAbortMarker = {
   abortedAtMs: number;
   sequence: number;
   pendingInputCancellation?: { chat: ChatRef; endCause: "user-stop" };
+  unadmitted?: {
+    attemptId: string;
+    chat: ChatRef;
+    sessionId: string;
+    lifecycleRevision?: string;
+    leaf: string;
+    response: DedupeEntry;
+  };
 };
 
 let chatRunOrderingSequence = 0;

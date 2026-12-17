@@ -581,6 +581,78 @@ it("readmits a retained queued input only from its admitted physical store", () 
     }
   }));
 
+it.each([
+  "evicted",
+  "accepted",
+  "recorded",
+  "new reservation",
+  "restart",
+  "leaf",
+  "store",
+  "revision",
+  "new marker",
+])("withholds a stopped attempt when proof is incomplete or superseded (%s)", async (reason) => {
+  const { context, session, request } = params;
+  const { sessionKey, clientRunId: runId, pendingChatSendKey } = session;
+  const sessionId = session.entry!.sessionId;
+  Object.assign(request.p, {
+    requireIdle: true,
+    sessionId,
+    expectedSessionId: sessionId,
+    expectedLeafEntryId: "leaf",
+  });
+  const pending = {
+    ts: 100,
+    ok: true,
+    requestIdentity: request.requestIdentity,
+    payload: { runId, sessionKey, sessionId, attemptId: "original", status: "accepted" },
+  };
+  if (reason !== "evicted") {
+    context.dedupe.set(pendingChatSendKey, pending);
+  }
+  if (reason === "accepted") {
+    context.dedupe.set(`chat:${runId}`, {
+      ts: 90,
+      ok: true,
+      effectAccepted: true,
+      requestIdentity: request.requestIdentity,
+    });
+  }
+  expect(
+    writePreRegisteredChatAbort({
+      context,
+      runId,
+      admission: params,
+      requestIdentity: request.requestIdentity,
+      attemptId: "original",
+      stopReason: reason === "restart" ? "restart" : "rpc",
+    }),
+  ).toBe(true);
+  if (reason === "recorded") {
+    submittedInput.mockResolvedValue(submittedMessage(params));
+  }
+  if (reason === "new reservation") {
+    context.dedupe.set(pendingChatSendKey, pending);
+  }
+  if (reason === "leaf") {
+    request.p.expectedLeafEntryId = "different";
+  }
+  if (reason === "store") {
+    session.storePath += ".other";
+  }
+  if (reason === "revision") {
+    session.entry!.lifecycleRevision = "changed";
+  }
+  if (reason === "new marker") {
+    context.chatRunState.getOrCreate(runId).abortMarker = createChatAbortMarker();
+  }
+  request.p.retryAbortedAttempt = "original";
+  expect(await retry(params)).toBe(true);
+  expect(params.respond.mock.calls[0]?.[1]).toMatchObject({ status: "timeout" });
+  expect(params.respond.mock.calls[0]?.[1]).not.toHaveProperty("retryAbortedAttempt");
+  expect(context.chatRunState.hasAbortMarker(runId)).toBe(true);
+});
+
 it.each(["pending", "evicted", "superseded"] as const)(
   "settles only the original input when aborting a %s reservation",
   async (reservation) => {

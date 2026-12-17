@@ -147,7 +147,7 @@ export async function sendPreparedChatQueueItem(
         return "sent";
       }
       const sessionKey = prepared.sessionKey ?? host.sessionKey;
-      const setState = deliveryStateWriter(host, storageMode, id);
+      const setState = deliveryStateWriter(host, storageMode, id, queued);
       if (options?.target) {
         const access = readChatResetTargetAccess(host, options.target);
         if (!access.allowed) {
@@ -189,7 +189,11 @@ export async function sendPreparedChatQueueItem(
       const sendingItem = updateQueuedSendItem(host, storageMode, id, (item) => ({
         ...item,
         sendAttempts: (item.sendAttempts ?? 0) + 1,
+        ...(options?.offlineAdmission?.mode === "guarded"
+          ? { offlineTarget: "guarded" as const }
+          : {}),
         sendError: undefined,
+        retryAbortedAttempt: options?.retryAbortedAttempt,
         sendRunId: runId,
         sendState: "sending",
         sendRequestStartedAtMs: requestStartedAtMs,
@@ -258,11 +262,12 @@ export async function sendPreparedChatQueueItem(
           );
           return "failed";
         }
-        const deliveryLeafEntryId = prepared.intent
-          ? prepared.expectedLeafEntryId
-          : expectedLeafEntryId === undefined && sendingItem.sessionId
-            ? null
-            : expectedLeafEntryId;
+        const deliveryLeafEntryId =
+          prepared.intent || prepared.offlineTarget
+            ? prepared.expectedLeafEntryId
+            : expectedLeafEntryId === undefined && sendingItem.sessionId
+              ? null
+              : expectedLeafEntryId;
         const steering = prepared.queueMode === "steer" && hasDirectSessionRun(host);
         const steersSessionRun = steering && !host.chatRunId;
         if (steering && isVisible()) {
@@ -301,6 +306,10 @@ export async function sendPreparedChatQueueItem(
           runId,
           sessionKey,
           agentId: prepared.agentId,
+          ...(sendingItem.offlineTarget === "guarded"
+            ? { requireIdle: true, retryAbortedAttempt: options?.retryAbortedAttempt }
+            : {}),
+          ...(sendingItem.offlineTarget ? { expectedSessionId: sendingItem.sessionId } : {}),
           ...(sendingItem.sessionId ? { sessionId: sendingItem.sessionId } : {}),
           ...(prepared.intent ? { intent: prepared.intent, sessionId: prepared.sessionId } : {}),
           ...(prepared.queueMode ? { queueMode: prepared.queueMode } : {}),
@@ -314,7 +323,17 @@ export async function sendPreparedChatQueueItem(
           return "pending";
         }
         if (isTerminalFailureChatSendAck(ack)) {
-          if (ack.stopReason === "restart" && storageMode === "durable") {
+          if (sendingItem.offlineTarget === "guarded") {
+            const current = readQueuedMessageById(host, id);
+            if (!current || !sameQueuedDeliveryVersion(current, sendingItem)) {
+              return "pending";
+            }
+          }
+          if (
+            ack.stopReason === "restart" &&
+            storageMode === "durable" &&
+            !options?.retryAbortedAttempt
+          ) {
             setState("waiting-reconnect");
             return "pending";
           }
@@ -327,7 +346,14 @@ export async function sendPreparedChatQueueItem(
             options?.restoreOnTerminalFailure === true &&
             restoreRejectedChatDelivery(host, prepared, options);
           if (!restoreCommand) {
-            setState("failed", error);
+            const attempted =
+              queued.sendAttempts && !options?.retryAbortedAttempt ? queued : sendingItem;
+            deliveryStateWriter(
+              host,
+              storageMode,
+              id,
+              attempted,
+            )("failed", error, ack.retryAbortedAttempt);
           }
           if (isVisible()) {
             const projectionScope = readChatSessionProjectionScope(host, {
@@ -349,7 +375,14 @@ export async function sendPreparedChatQueueItem(
               clearLocalRun: ownsLocalRun,
               clearToolStream: ownsLocalRun,
               publishRunStatus: false,
-              armLocalTerminalReconcile: (!host.chatRunId || ownsLocalRun) && ack.runId === runId,
+              armLocalTerminalReconcile:
+                !(
+                  sendingItem.offlineTarget === "guarded" &&
+                  ack.status === "timeout" &&
+                  ack.messageSeq === undefined
+                ) &&
+                (!host.chatRunId || ownsLocalRun) &&
+                ack.runId === runId,
             });
           }
           surfaceChatDeliveryFailure(host, sessionKey, prepared.agentId, error, {
@@ -454,6 +487,20 @@ export async function sendPreparedChatQueueItem(
         if (!requestConnectionIsCurrent()) {
           return "pending";
         }
+        if (options?.retryAbortedAttempt) {
+          const current = readQueuedMessageById(host, id);
+          if (current && sameQueuedDeliveryVersion(current, sendingItem)) {
+            const error = formatConnectError(err);
+            deliveryStateWriter(
+              host,
+              storageMode,
+              id,
+              sendingItem,
+            )("failed", error, options.retryAbortedAttempt);
+            surfaceChatDeliveryFailure(host, sessionKey, prepared.agentId, error, { inline: true });
+          }
+          return "failed";
+        }
         if (steerSubmission) {
           steerSubmission.pending = false;
         }
@@ -473,7 +520,7 @@ export async function sendPreparedChatQueueItem(
           err instanceof GatewayRequestError && isAgentRuntimeRestrictionErrorDetails(err.details)
             ? err.details
             : undefined;
-        if (restriction) {
+        if (restriction && queued.offlineTarget !== "guarded") {
           const error = formatConnectError(err);
           finishScopedChatSending(host, scope);
           const failed = setState("failed", error);
@@ -520,7 +567,13 @@ export async function sendPreparedChatQueueItem(
           options,
           scope,
           (retryDelayMs) =>
-            scheduleStoredChatOutboxRetry(host, scope, retryDelayMs, chatOutboxDrainDependencies),
+            scheduleStoredChatOutboxRetry(
+              host,
+              scope,
+              retryDelayMs,
+              chatOutboxDrainDependencies,
+              options?.offlineAdmission,
+            ),
         );
       } finally {
         if (requestConnectionIsCurrent()) {

@@ -26,7 +26,9 @@ export function readChatOutboxLane(
 }
 
 export function collectChatOutboxes(host: ChatHost, event?: GatewayEventFrame): StoredChatOutbox[] {
-  chatOutboxOwner(host).syncHost(host, { notify: false });
+  const owner = chatOutboxOwner(host);
+  owner.syncHost(host, { notify: false });
+  owner.noteRecoveryPane(host);
   const eventScope = event ? readSessionChangedEvent(event.payload) : undefined;
   if (event && !eventScope) {
     return [];
@@ -34,7 +36,7 @@ export function collectChatOutboxes(host: ChatHost, event?: GatewayEventFrame): 
   const scopes = new Map(
     listStoredChatOutboxes(host).map((outbox) => [storedChatOutboxScopeKey(outbox), outbox]),
   );
-  for (const item of chatOutboxOwner(host).allItems(host)) {
+  for (const item of owner.allItems(host)) {
     const scope = resolveUiConversationIdentity(
       host,
       item.sessionKey ?? host.sessionKey,

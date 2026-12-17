@@ -800,31 +800,29 @@ recovery. The Gateway recognizes recorded submissions instead of starting them a
 A duplicate first opened after the source discarded or delivered a message may
 instead report missing attachments. Independent tabs do not share newly authored outbox messages.
 
-After connecting, chat waits for account-scoped recovery before accepting or sending ordinary
-messages. During this brief check, submitted text and attachments stay in the composer. Offline
-queues resume once recovery is ready, unless the session still owns an unresolved initial turn;
-that first message also retries automatically with its original submission ID.
-An explicit rejection keeps **Retry** available. While disconnected, a
-notice above the composer says the initial message is unresolved; the composer still accepts
-queued messages.
-If the initial message is waiting for recovery, its chat shows a loading placeholder
-until the message can be restored, rather than the empty new-chat welcome screen.
-Recovery notices appear below the composer and clear when the blocking condition resolves.
+After connecting, chat checks recovery for your account before accepting or sending
+ordinary messages. Text and attachments stay in the composer during this check.
+Offline queues then resume unless the first message is still unresolved. It retries
+with its original ID. While disconnected, a notice above the composer explains the
+delay; you can still queue messages. Until chat restores that first message, it
+shows a loading placeholder instead of the new-chat welcome screen. Recovery notices
+below the composer clear when the problem resolves. A rejection keeps **Retry** available.
 
-Until the Gateway acknowledges a chat send, it stays pending, including when
-the frame was written but its acknowledgment times out or the socket closes.
-If the connection stays healthy, an acknowledgment timeout or retryable rejection
-automatically retries the same submission, honoring the Gateway's retry delay.
-This also applies to the first message and memory-only sends.
-While disconnected, it shows **Waiting for reconnect**. On the first accepted
-connection with the same identity and recovery scope, the browser resends
-attempted pending messages in queue order, preserving each original `runId` and
-`idempotencyKey` and their original conversation identity. Replacing or deleting
-the conversation cannot redirect the retained input. A stored attempt without
-its original conversation identity stays in **Needs review** until an explicit
-Retry binds it to the conversation you are viewing.
-An acknowledgment or duplicate response marks the message sent;
-it does not mean the agent has finished its reply.
+When you send offline, the open chat can send before history loads if it saved
+your conversation ID and position. A supporting Gateway checks the target and
+accepts the message only when the conversation is idle. Otherwise the browser
+checks the conversation first. Messages without a saved position wait for history.
+
+Until acknowledged, a message stays pending even if the request was written.
+Timeouts and retryable rejections retry the same submission after the requested
+delay, including first and memory-only messages. **Waiting for reconnect** messages
+resume in order for the same account and scope, keeping the original conversation,
+`runId` and `idempotencyKey`. Replacing a conversation cannot redirect them.
+Missing identities require **Retry** to bind the visible conversation. If an older
+Gateway cannot verify an earlier guarded send, **Needs review** keeps the original
+ID even on **Retry**. If the Gateway confirms a stop before admission, only an
+explicit **Retry** can reopen that attempt. It keeps the original message ID,
+conversation, and branch. Acknowledgment means sent, not finished.
 
 The Gateway checks the recorded submission before dispatch. A matching user
 transcript row or durable input receipt prevents another turn or transcript

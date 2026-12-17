@@ -70,7 +70,8 @@ export function resolveChatSendRequestConflict(
   ownPendingAttemptId?: string,
 ) {
   const entries = [
-    context.dedupe.get(`chat:${session.clientRunId}`),
+    context.dedupe.get(`chat:${session.clientRunId}`) ??
+      context.chatRunState.runs.get(session.clientRunId)?.abortMarker?.unadmitted?.response,
     context.dedupe.get(session.pendingChatSendKey),
   ];
   if (
@@ -193,7 +194,13 @@ export function respondChatSendRetry(
     );
     return true;
   }
-  const abortMarker = context.chatRunState.runs.get(clientRunId)?.abortMarker;
+  const marker = context.chatRunState.runs.get(clientRunId)?.abortMarker;
+  const abortMarker =
+    marker?.unadmitted &&
+    context.dedupe.has(pendingChatSendKey) &&
+    !context.dedupe.has(`chat:${clientRunId}`)
+      ? undefined
+      : marker;
   const endCause =
     comparison?.state === "cancelled"
       ? (comparison.endCause ?? "unknown (legacy cancellation)")
@@ -214,8 +221,38 @@ export function respondChatSendRetry(
     );
     return true;
   }
-  const cached = readChatSendDedupeResponse(context.dedupe, clientRunId);
+  const stopped = abortMarker?.unadmitted;
+  const cached =
+    readChatSendDedupeResponse(context.dedupe, clientRunId) ??
+    (!context.dedupe.has(`chat:${clientRunId}`) ? stopped?.response : undefined);
   if (cached && comparison?.state !== "queued") {
+    if (
+      stopped?.response === cached &&
+      params.request.p.requireIdle &&
+      params.request.requestIdentity === cached.requestIdentity &&
+      params.request.p.expectedLeafEntryId === stopped.leaf &&
+      comparison &&
+      !comparison.submitted &&
+      comparison.clientRunId === clientRunId &&
+      comparison.agentId === stopped.chat.agentId &&
+      comparison.storePath === stopped.chat.storePath &&
+      comparison.sessionKey === stopped.chat.sessionKey &&
+      comparison.sessionId === stopped.sessionId &&
+      comparison.lifecycleRevision === stopped.lifecycleRevision &&
+      !context.dedupe.has(pendingChatSendKey) &&
+      !getRpcSourceForGateway(clientRunId, context.resolveGatewayContext)
+    ) {
+      if (params.request.p.retryAbortedAttempt === stopped.attemptId) {
+        return false;
+      }
+      respond(
+        true,
+        { ...asOptionalRecord(cached.payload), retryAbortedAttempt: stopped.attemptId },
+        undefined,
+        { cached: true },
+      );
+      return true;
+    }
     const error =
       !params.request.activeSteer &&
       !cached.ok &&
@@ -272,6 +309,7 @@ export function respondChatSendRetry(
   if (comparison?.submitted) {
     const queued = readQueuedChatInputAdmission(clientRunId)?.target;
     if (
+      !params.request.p.retryAbortedAttempt &&
       comparison.source === "pending" &&
       queued?.agentId === session.agentId &&
       (queued.storePath === session.storePath ||
@@ -282,6 +320,17 @@ export function respondChatSendRetry(
       return false;
     }
     respondRecordedChatSend(respond, clientRunId, comparison);
+    return true;
+  }
+  if (params.request.p.retryAbortedAttempt && (comparison || !session.entry?.sessionId)) {
+    respond(
+      false,
+      undefined,
+      errorShape(
+        ErrorCodes.INVALID_REQUEST,
+        "The stopped attempt can no longer be confirmed. Check the conversation before retrying.",
+      ),
+    );
     return true;
   }
   return false;

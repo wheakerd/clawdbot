@@ -6,6 +6,7 @@ import { composeSessionSourceAssertion } from "../../config/sessions/session-sou
 import type { SessionEntry } from "../../config/sessions/types.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { isIncognitoSessionKey } from "../../routing/session-key.js";
+import { chatRef } from "../../sessions/chat-ref.js";
 import { isCurrentSessionControllerTurnInput } from "../../sessions/session-controller.context.js";
 import { getSessionControllerSourceIdentity } from "../../sessions/session-controller.identity.js";
 import type { SessionControllerInput } from "../../sessions/session-controller.mailbox.js";
@@ -14,6 +15,7 @@ import {
   type RpcSourceRef,
   type RpcSourceAdapter,
 } from "../../sessions/session-controller.rpc-sources.js";
+import { isPreAdmissionRetryStopReason } from "../../shared/chat-send-ack-status.js";
 import { setGatewayDedupeEntry } from "../agent-turn/agent-job.js";
 import { ADMIN_SCOPE } from "../method-scopes.js";
 import { createChatAbortMarker } from "../server-chat-state.js";
@@ -24,6 +26,7 @@ import {
 } from "../server-shared.js";
 import { canManageSessionSharing, prepareSessionSharingRole } from "../session-sharing-policy.js";
 import type { ChatAbortSessionSnapshot } from "./chat-aborted-partial.js";
+import type { ChatSendPreAdmissionParams } from "./chat-send-pre-admission.types.js";
 import { resolveAuthenticatedPersonalGatewayProfileId } from "./gateway-personal-caller.js";
 import { readGatewayRequestMutationAuthority } from "./session-mutation-guards.js";
 import type {
@@ -321,6 +324,8 @@ export function writePreRegisteredChatAbort(params: {
   stopReason: string;
   attemptId?: string;
   requestIdentity?: string;
+  admission?: Pick<ChatSendPreAdmissionParams, "request" | "session">;
+  clearedReservation?: PreRegisteredAgentRun;
 }) {
   const pendingKey = pendingChatSendDedupeKey(params.runId);
   const pendingEntry = params.context.dedupe.get(pendingKey);
@@ -336,19 +341,42 @@ export function writePreRegisteredChatAbort(params: {
     stopReason: params.stopReason,
     endedAt,
   });
-  params.context.chatRunState.getOrCreate(params.runId).abortMarker =
-    createChatAbortMarker(endedAt);
   const requestIdentity = pendingEntry ? pendingEntry.requestIdentity : params.requestIdentity;
+  const entry = { ts: endedAt, ok: true, payload, ...(requestIdentity ? { requestIdentity } : {}) };
+  const marker = createChatAbortMarker(endedAt);
+  const { request, session } = params.admission ?? {};
+  const pending = pendingEntry
+    ? readPreRegisteredRun({ key: pendingKey, entry: pendingEntry })
+    : params.clearedReservation;
+  if (
+    isPreAdmissionRetryStopReason(params.stopReason) &&
+    params.attemptId &&
+    pending?.runId === params.runId &&
+    pending.payload.attemptId === params.attemptId &&
+    request?.p.requireIdle &&
+    request.p.expectedLeafEntryId &&
+    requestIdentity &&
+    requestIdentity === request.requestIdentity &&
+    session?.entry?.sessionId &&
+    pending.sessionKey === session.sessionKey &&
+    pending.payload.sessionId === session.entry.sessionId &&
+    !params.context.dedupe.has(`chat:${params.runId}`)
+  ) {
+    marker.unadmitted = {
+      attemptId: params.attemptId,
+      chat: chatRef(session),
+      sessionId: session.entry.sessionId,
+      lifecycleRevision: session.entry.lifecycleRevision,
+      leaf: request.p.expectedLeafEntryId,
+      response: entry,
+    };
+  }
+  params.context.chatRunState.getOrCreate(params.runId).abortMarker = marker;
   params.context.dedupe.delete(pendingKey);
   setGatewayDedupeEntry({
     dedupe: params.context.dedupe,
     key: `chat:${params.runId}`,
-    entry: {
-      ts: endedAt,
-      ok: true,
-      payload,
-      ...(requestIdentity ? { requestIdentity } : {}),
-    },
+    entry,
   });
   return true;
 }

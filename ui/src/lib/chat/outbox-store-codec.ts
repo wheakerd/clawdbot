@@ -66,7 +66,13 @@ export function sameQueuedDeliveryVersion(left: ChatQueueItem, right: ChatQueueI
     stableStringify(left.appContext) === stableStringify(right.appContext) &&
     JSON.stringify(left.mentions ?? []) === JSON.stringify(right.mentions ?? []) &&
     left.sendRunId === right.sendRunId &&
+    left.retryAbortedAttempt === right.retryAbortedAttempt &&
     left.supersededFailureRunId === right.supersededFailureRunId &&
+    left.offlineTarget === right.offlineTarget &&
+    (!left.offlineTarget ||
+      (left.sessionId === right.sessionId &&
+        left.expectedLeafEntryId === right.expectedLeafEntryId &&
+        left.queueMode === right.queueMode)) &&
     left.sendAttempts === right.sendAttempts &&
     left.sendState === right.sendState &&
     left.agentId === right.agentId &&
@@ -211,13 +217,19 @@ export function normalizeStoredQueueItem(entry: unknown): ChatQueueItem | null {
       }
       item.intent.expectedCompletedGoal = { id: expected.id, updatedAt: expected.updatedAt };
     }
-    if (entry.expectedLeafEntryId === null || typeof entry.expectedLeafEntryId === "string") {
-      item.expectedLeafEntryId = entry.expectedLeafEntryId;
-    }
   }
   const sessionId = normalizeOptionalString(entry.sessionId);
   if (sessionId) {
     item.sessionId = sessionId;
+    if (entry.offlineTarget === "captured" || entry.offlineTarget === "guarded") {
+      item.offlineTarget = entry.offlineTarget;
+    }
+  }
+  if (
+    (item.intent || item.offlineTarget) &&
+    (entry.expectedLeafEntryId === null || typeof entry.expectedLeafEntryId === "string")
+  ) {
+    item.expectedLeafEntryId = entry.expectedLeafEntryId;
   }
   if (typeof entry.orderKey === "number" && Number.isFinite(entry.orderKey)) {
     item.orderKey = entry.orderKey;
@@ -298,9 +310,21 @@ export function normalizeStoredQueueItem(entry: unknown): ChatQueueItem | null {
   if (agentId) {
     item.agentId = normalizeAgentId(agentId);
   }
+  const attempted =
+    item.sendRunId && ((item.sendAttempts ?? 0) > 0 || entry.sendRequestStartedAtMs !== undefined);
   if (
-    item.sendRunId &&
-    ((item.sendAttempts ?? 0) > 0 || entry.sendRequestStartedAtMs !== undefined) &&
+    attempted &&
+    item.offlineTarget === "guarded" &&
+    (entry.sendState === "held" || entry.sendState === "sending")
+  ) {
+    const stopped = normalizeOptionalString(entry.retryAbortedAttempt);
+    if (stopped) {
+      item.retryAbortedAttempt = stopped;
+      item.sendState = "held";
+    }
+  }
+  if (
+    attempted &&
     item.sendState !== "failed" &&
     !item.sessionId &&
     !item.localCommandName &&
@@ -319,6 +343,14 @@ export function normalizeStoredQueueItem(entry: unknown): ChatQueueItem | null {
     item.workContextUnavailable = true;
     item.sendState = item.sendState === "held" ? "held" : "failed";
     item.sendError = t("chat.messages.attachedContext.restoreFailed");
+  }
+  if (
+    attempted &&
+    item.offlineTarget === "guarded" &&
+    entry.sendState !== "failed" &&
+    item.sendState === "failed"
+  ) {
+    item.sendState = "held";
   }
   return item;
 }
