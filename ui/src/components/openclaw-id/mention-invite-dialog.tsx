@@ -5,8 +5,17 @@ import type { MemberRole } from "../../../../packages/openclaw-id-protocol/src/i
 import type { GatewayBrowserClient } from "../../api/gateway.ts";
 import { registerChatMentionInviteEnglish } from "../../i18n/locales/en-chat-mention-invite.ts";
 import { openClawIdFeatureSignal } from "../../lib/openclaw-id/feature-lifetime.ts";
+import {
+  readMembership,
+  usesMembership,
+  type Membership,
+} from "../../lib/openclaw-id/membership.ts";
 import { registerEnglishCatalog, t } from "../../lib/reactive/i18n.ts";
-import { createInvite, RoleClassificationChangedError } from "../../pages/access/invites.ts";
+import {
+  createInvite,
+  createMembershipInvite,
+  RoleClassificationChangedError,
+} from "../../pages/access/invites.ts";
 import { thisOwnerDevice } from "../../pages/access/owner-signing.ts";
 import { peopleError } from "../../pages/access/people-error.ts";
 import { administratorWarning, grantableRoles } from "../../pages/access/people-roles.ts";
@@ -32,7 +41,7 @@ export function showMentionInviteDialog(params: {
   const lifetime = { signal: openClawIdFeatureSignal(), value: undefined };
   return withPromiseModalHost<MentionPerson | undefined>(lifetime, (modal) => {
     modal.render(() => {
-      const [link, setLink] = createSignal<Link | null>(null);
+      const [link, setLink] = createSignal<Link | Membership | null>(null);
       const [ownerBrowser, setOwnerBrowser] = createSignal<boolean | null>(null);
       const [email, setEmail] = createSignal(EMAIL.test(params.email) ? params.email : "");
       const [selected, setSelected] = createSignal<MemberRole>();
@@ -54,14 +63,33 @@ export function showMentionInviteDialog(params: {
       const request = <T,>(method: string, body: Record<string, unknown> = {}) =>
         params.client.request<T>(method, body);
       onSettled(() => {
-        void request<{ link: Link }>("openclawId.people").then(
-          async ({ link: next }) => {
+        void (async () => {
+          const summary = await request<{ link: Link }>("openclawId.status");
+          if (modal.settled) {
+            return;
+          }
+          if (usesMembership(summary.link)) {
+            const inventory = await readMembership(request, summary.link);
+            if (modal.settled) {
+              return;
+            }
+            setLink(inventory);
+            setOwnerBrowser(true);
+          } else {
+            const { link: next } = await request<{ link: Link }>("openclawId.people");
+            const own = await thisOwnerDevice(next).catch(() => undefined);
+            if (modal.settled) {
+              return;
+            }
             setLink(next);
-            setOwnerBrowser(Boolean(await thisOwnerDevice(next).catch(() => undefined)));
-            emailInput?.focus();
-          },
-          (failure: unknown) => setError(peopleError(failure, "load", (text) => text).message),
-        );
+            setOwnerBrowser(Boolean(own));
+          }
+          emailInput?.focus();
+        })().catch((failure: unknown) => {
+          if (!modal.settled) {
+            setError(peopleError(failure, "load", (text) => text).message);
+          }
+        });
       });
       const existingMember = () => {
         const address = email().trim().toLowerCase();
@@ -70,7 +98,8 @@ export function showMentionInviteDialog(params: {
       const submit = async (confirmedAdmin: boolean) => {
         const address = email().trim().toLowerCase();
         const chosen = role();
-        if (busy() || !chosen || !EMAIL.test(address)) {
+        const source = link();
+        if (!source || !ownerBrowser() || busy() || !chosen || !EMAIL.test(address)) {
           return;
         }
         if (existingMember() && !confirmMember()) {
@@ -84,14 +113,30 @@ export function showMentionInviteDialog(params: {
         setBusy(true);
         setError(null);
         try {
-          const { link: current } = await request<{ link: Link }>("openclawId.people");
-          const made = await createInvite(request, current, address, chosen.name, confirmedAdmin, {
-            placeholder: true,
-          });
-          if (!made.profileId) {
-            throw new Error("This Gateway cannot mention invitees yet. Update it and try again.");
+          const made =
+            "revision" in source
+              ? await createMembershipInvite(
+                  request,
+                  source,
+                  address,
+                  chosen.name,
+                  confirmedAdmin,
+                  { placeholder: true },
+                )
+              : await createInvite(
+                  request,
+                  (await request<{ link: Link }>("openclawId.people")).link,
+                  address,
+                  chosen.name,
+                  confirmedAdmin,
+                  { placeholder: true },
+                );
+          if (modal.settled) {
+            return;
           }
-          const person = await params.resolvePerson(address, made.profileId).catch(() => undefined);
+          const person = made.profileId
+            ? await params.resolvePerson(address, made.profileId).catch(() => undefined)
+            : undefined;
           setCreated({ url: made.url, email: address, person });
         } catch (failure) {
           if (failure instanceof RoleClassificationChangedError) {

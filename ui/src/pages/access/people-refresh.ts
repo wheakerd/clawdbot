@@ -1,8 +1,13 @@
 import type { AccessHost } from "./access-host.ts";
 
-export function observePeople(host: AccessHost, read: (isCurrent: () => boolean) => Promise<void>) {
+export function observePeople(
+  host: AccessHost,
+  read: (isCurrent: () => boolean) => Promise<void>,
+  retire: () => void,
+) {
   let disposed = false;
   let connected = host.connection.connected;
+  let { revision, client } = host.connection;
   let generation = 0;
   let inFlight: Promise<void> | undefined;
   let pending = false;
@@ -50,10 +55,14 @@ export function observePeople(host: AccessHost, read: (isCurrent: () => boolean)
     }, 250);
   });
   const stopConnection = host.subscribe(() => {
-    if (connected === host.connection.connected) {
+    const next = host.connection;
+    if (connected === next.connected && revision === next.revision && client === next.client) {
       return;
     }
-    connected = host.connection.connected;
+    connected = next.connected;
+    revision = next.revision;
+    client = next.client;
+    retire();
     generation += 1;
     inFlight = undefined;
     pending = false;

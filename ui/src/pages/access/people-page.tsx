@@ -5,6 +5,11 @@ import {
   type MemberRole,
   type PublicKeyText,
 } from "../../../../packages/openclaw-id-protocol/src/index.ts";
+import {
+  readMembership,
+  usesMembership,
+  type Membership,
+} from "../../lib/openclaw-id/membership.ts";
 import type { AccessHost, AccessRequest } from "./access-host.ts";
 import type { AccessParams } from "./access-location.ts";
 import { roleText } from "./access-text.ts";
@@ -15,6 +20,7 @@ import {
   removeMember,
   RoleClassificationChangedError,
 } from "./invites.ts";
+import { MembershipPanel } from "./membership-panel.tsx";
 import { NodeSection } from "./node-section.tsx";
 import { createNodeInvite, decideNodeInvite, removeNode } from "./nodes.ts";
 import { signMembershipChange, thisOwnerDevice } from "./owner-signing.ts";
@@ -62,9 +68,9 @@ function memberRole(status: StatusResult): string {
 }
 
 export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
-  const host = props.host;
+  const host = () => props.host;
   const motion = createPeopleMotion();
-  const [state, setState] = createSignal<StatusResult | null>(null);
+  const [state, setState] = createSignal<(StatusResult & { inventory?: Membership }) | null>(null);
   const [ownDevicePub, setOwnDevicePub] = createSignal<string | null>(null);
   const [fingerprints, setFingerprints] = createSignal<ReadonlyMap<string, string>>(new Map());
   const [nowMs, setNowMs] = createSignal(Date.now());
@@ -80,15 +86,35 @@ export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
 
   const read = async (isCurrent: () => boolean) => {
     try {
-      const summary = await host.request<StatusResult>("openclawId.status", {});
+      const gateway = host().bindRequest();
+      const summary = await gateway<StatusResult>("openclawId.status", {});
       if (!isCurrent()) {
         return;
       }
+      if (
+        summary.status.state === "on" &&
+        usesMembership(summary.link) &&
+        (summary.owner ||
+          summary.channel === "local_operator" ||
+          summary.connection?.kind === "member" ||
+          summary.connection?.kind === "owner")
+      ) {
+        const inventory = await readMembership(
+          gateway,
+          summary.link,
+          summary.connection?.kind === "member" ? (summary.connection.accountId ?? "") : undefined,
+        );
+        if (isCurrent()) {
+          setState({ ...summary, inventory });
+          setReadError(null);
+        }
+        return;
+      }
       const next =
-        summary.owner && summary.link.linked
+        summary.owner && summary.link.linked && !usesMembership(summary.link)
           ? {
               ...summary,
-              link: (await host.request<{ link: Link }>("openclawId.people", {})).link,
+              link: (await gateway<{ link: Link }>("openclawId.people", {})).link,
             }
           : summary;
       const [own, nextFingerprints] = await Promise.all([
@@ -122,13 +148,19 @@ export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
       });
     } catch (failure) {
       if (isCurrent()) {
-        motion.update(() => setReadError(peopleError(failure, "load", host.redact)));
+        const failureView = peopleError(failure, "load", host().redact);
+        motion.update(() => setReadError(failureView));
       }
     }
   };
 
   onSettled(() => {
-    observer = observePeople(host, read);
+    observer = observePeople(host(), read, () => {
+      setState(null);
+      setError(null);
+      setNotice(null);
+      setReadError(null);
+    });
     return () => {
       disposed = true;
       observer?.dispose();
@@ -146,7 +178,7 @@ export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
       disposed ||
       !state()?.link ||
       actionsInFlight.has(operation) ||
-      !host.connection.connected
+      !host().connection.connected
     ) {
       return undefined;
     }
@@ -157,15 +189,16 @@ export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
       setNotice(null);
     });
     try {
-      const gateway = host.bindRequest();
+      const gateway = host().bindRequest();
       const { link } = await gateway<{ link: Link }>("openclawId.people", {});
-      if (disposed || !host.connection.connected || !host.connection.canAdmin) {
+      if (disposed || !host().connection.connected || !host().connection.canAdmin) {
         return undefined;
       }
       return await action(link, gateway);
     } catch (failure) {
       if (!disposed) {
-        motion.update(() => setError({ target, ...peopleError(failure, kind, host.redact) }));
+        const failureView = peopleError(failure, kind, host().redact);
+        motion.update(() => setError({ target, ...failureView }));
       }
       if (failure instanceof RoleClassificationChangedError) {
         throw failure;
@@ -232,7 +265,7 @@ export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
         return;
       }
       setSandboxStatus("asking");
-      askAgentToSetUpSandbox(host, roles).then(
+      askAgentToSetUpSandbox(host(), roles).then(
         () => !disposed && setSandboxStatus("asked"),
         () => !disposed && setSandboxStatus("failed"),
       );
@@ -244,7 +277,7 @@ export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
   };
 
   const canManage = () =>
-    Boolean(latest(ownDevicePub)) && host.connection.canAdmin && !latest(busy);
+    Boolean(latest(ownDevicePub)) && host().connection.canAdmin && !latest(busy);
 
   const request = () => (props.params?.member ? undefined : props.params?.request);
   const pendingMembers = () =>
@@ -269,7 +302,7 @@ export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
         </p>
       </header>
       <OperationError error={latest(readError)} page />
-      <Show when={latest(state)}>
+      <Show when={latest(state)?.inventory ? null : latest(state)}>
         {(current) => (
           <Show
             when={current().status.state !== "off"}
@@ -313,7 +346,7 @@ export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
                   </h2>
                   <Show when={request()}>
                     <div class="ocid-access__section">
-                      <a href={host.pageHref()}>All remote access</a>
+                      <a href={host().pageHref()}>All remote access</a>
                       <Show when={!pendingMembers().length && !requestedNode()}>
                         <p class="ocid-access__empty" role="status">
                           This join request is no longer available here.
@@ -370,7 +403,7 @@ export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
                     <Members
                       selectedMember={props.params?.member}
                       selectedDevice={props.params?.device}
-                      pageHref={host.pageHref}
+                      pageHref={host().pageHref}
                       motion={motion}
                       members={current().link.members ?? []}
                       error={latest(error)}
@@ -380,7 +413,7 @@ export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
                       ownerDevices={current().link.ownerDevices ?? []}
                       disabled={!canManage()}
                       nowMs={latest(nowMs)}
-                      sessionTitle={sessionTitleFrom(host)}
+                      sessionTitle={sessionTitleFrom(host())}
                       onRemove={remove}
                       onRemoveDevice={removeDevice}
                     />
@@ -389,7 +422,7 @@ export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
                         (use) => !props.params?.member || use.accountId === props.params.member,
                       )}
                       members={current().link.members ?? []}
-                      pageHref={host.pageHref}
+                      pageHref={host().pageHref}
                     />
                   </Show>
                 </section>
@@ -434,6 +467,28 @@ export function PeoplePage(props: { host: AccessHost; params?: AccessParams }) {
                 </Show>
               </Show>
             </Show>
+          </Show>
+        )}
+      </Show>
+      <Show when={latest(state)?.inventory}>
+        {(inventory) => (
+          <Show
+            keyed
+            when={JSON.stringify([
+              inventory().clawId,
+              inventory().generation,
+              inventory().role,
+              inventory().accountId,
+            ])}
+          >
+            <MembershipPanel
+              inventory={inventory()}
+              params={props.params}
+              host={host()}
+              motion={motion}
+              sandboxSetup={sandboxSetup}
+              refresh={() => observer?.refresh()}
+            />
           </Show>
         )}
       </Show>
