@@ -62,6 +62,13 @@ it("selects direct recovery, scheduling, UI and tool proofs without broadening s
   const release = members("release");
   const all = members("all");
   const smoke = members("smoke-ci");
+  // Runtime-pair execution alone does not prove every output or side effect.
+  for (const id of ["approval-turn-tool-followthrough", "runtime-tool-edit", "runtime-tool-grep"]) {
+    const scenario = readQaScenarioById(id);
+    expect(scenario.runtimePairLane).toBe("core");
+    expect(scenario.coverage?.secondary?.length).toBeGreaterThan(0);
+    expect(release, id).not.toContain(scenario.sourcePath);
+  }
   for (const [id, coverageId] of [
     ["cloud-worker-midturn-loss", "containers.worker-turn-recovery"],
     ["control-ui-progress-card-live-placement", "control-ui.responsive-progress-card"],
