@@ -42,6 +42,12 @@ final class OpenClawIDSettingsModel {
     private(set) var busy = false
     private(set) var error: String?
     private(set) var revision = 0
+    private(set) var pendingTools: MacOpenClawIDOwnerTools.Pending?
+
+    var runsTools: Bool {
+        _ = self.revision
+        return self.store.load()?.nodeEnrollmentID != nil
+    }
     @ObservationIgnored private let store: MacOpenClawIDDeviceStore
     @ObservationIgnored private let completeJoin: (String) throws -> Void
 
@@ -76,16 +82,16 @@ final class OpenClawIDSettingsModel {
         device: String,
         session: @autoclosure () -> OpenClawIDDiscoverySession?) -> OpenClawIDSettingsPresentation
     {
-        if enrolled.approvedWith == .recoveryV2 {
-            return .remoteOwner(claw: enrolled.hostname, needsSignIn: session() == nil)
-        }
-        if enrolled.memberRole != nil {
+        if enrolled.memberRole != nil || enrolled.memberAccountID != nil {
             return .member(
                 claw: enrolled.hostname,
                 device: device,
-                approvedWith: enrolled.approvedWith == .invite
-                    ? "Added with an invite" : "Approved from your other device",
+                approvedWith: enrolled.approvedWith == .recoveryV2 ? (enrolled.memberRole ?? "Member").capitalized :
+                    (enrolled.approvedWith == .invite ? "Added with an invite" : "Approved from your other device"),
                 needsSignIn: session() == nil)
+        }
+        if enrolled.approvedWith == .recoveryV2 {
+            return .remoteOwner(claw: enrolled.hostname, needsSignIn: session() == nil)
         }
         return .owner(
             claw: enrolled.hostname,
@@ -173,7 +179,18 @@ final class OpenClawIDSettingsModel {
     }
 
     private func stopTools() async throws {
-        guard var device = self.store.load(), let nodeID = device.nodeEnrollmentID else { return }
+        guard var device = self.store.load(), device.memberRole == nil, device.memberAccountID == nil,
+              let nodeID = device.nodeEnrollmentID else { return }
+        if device.approvedWith == .recoveryV2 {
+            let tools = try await MacOpenClawIDOwnerTools(device: device, store: self.store)
+            try await tools.stop(id: nodeID)
+            guard self.store.load() == device else { return }
+            device.nodeEnrollmentID = nil
+            self.store.save(device)
+            MacNodeModeCoordinator.shared.deselectOpenClawIDTarget(enrollmentID: nodeID)
+            OpenClawIDV2Credential.forget(enrollmentID: nodeID)
+            return
+        }
         let keys = OpenClawIDNodeIdentityKeychainStore(enrollmentID: nodeID, purpose: .node)
         let node = try await OpenClawIDNodeIdentity.loadOrCreate(store: keys)
         try await self.actions(device).removeNode(peerKey: node.peerKey)
@@ -184,8 +201,14 @@ final class OpenClawIDSettingsModel {
     }
 
     private func startTools() async throws {
-        guard var device = self.store.load(), device.approvedWith != .recoveryV2,
+        guard var device = self.store.load(), device.memberRole == nil, device.memberAccountID == nil,
               device.nodeEnrollmentID == nil else { return }
+        if device.approvedWith == .recoveryV2 {
+            let tools = try await MacOpenClawIDOwnerTools(device: device, store: self.store)
+            let description = try await MacNodeModeCoordinator.shared.openClawIDEnrollmentDescription()
+            self.pendingTools = try await tools.request(description: description)
+            return
+        }
         let nodeID = UUID()
         let node = try await OpenClawIDNodeIdentity.loadOrCreate(
             store: OpenClawIDNodeIdentityKeychainStore(enrollmentID: nodeID, purpose: .node))
@@ -204,6 +227,43 @@ final class OpenClawIDSettingsModel {
         device.nodeEnrollmentID = nodeID
         self.store.save(device)
         MacNodeModeCoordinator.shared.selectOpenClawIDTarget(self.store.nodeTarget(device))
+    }
+
+    func approveTools() {
+        self.run {
+            guard let pending = self.pendingTools, var device = self.store.load(), device == pending.owner else {
+                self.pendingTools = nil
+                return
+            }
+            let tools = try await MacOpenClawIDOwnerTools(device: device, store: self.store)
+            guard try await tools.approve(pending) else {
+                self.error = "The Gateway is still processing this request. Check again."
+                return
+            }
+            guard self.store.load() == device else {
+                OpenClawIDV2Credential.forget(enrollmentID: pending.id)
+                throw CancellationError()
+            }
+            device.nodeEnrollmentID = pending.id
+            self.store.save(device)
+            self.store.clearPendingNode(pending.id, owner: device.deviceEnrollmentID)
+            self.pendingTools = nil
+            MacNodeModeCoordinator.shared.selectOpenClawIDTarget(self.store.nodeTarget(device))
+            MacNodeModeCoordinator.shared.start()
+        }
+    }
+
+    func cancelTools() {
+        self.run {
+            guard let pending = self.pendingTools, let device = self.store.load(), device == pending.owner else {
+                self.pendingTools = nil
+                return
+            }
+            let tools = try await MacOpenClawIDOwnerTools(device: device, store: self.store)
+            try await tools.cancel(pending)
+            self.store.clearPendingNode(pending.id, owner: device.deviceEnrollmentID)
+            self.pendingTools = nil
+        }
     }
 
     private func removeDevice() async throws {
@@ -295,8 +355,25 @@ struct OpenClawIDSettingsSection: View {
             case let .remoteOwner(claw, needsSignIn):
                 self.header(
                     "Your device on \(claw)",
-                    detail: "Chat and dashboard access only. This Mac doesn’t run tools.",
+                    detail: self.model.runsTools ? "This Mac runs tools for your claw." :
+                        "Chat and dashboard access only. This Mac doesn’t run tools.",
                     icon: "checkmark.seal.fill")
+                Group {
+                    if let pending = self.model.pendingTools {
+                        Text(verbatim: pending.join.code).font(.title.monospaced())
+                        Text(verbatim: pending.commands).font(.callout)
+                        Button("Approve this Mac’s tools") { self.model.approveTools() }
+                        Button("Cancel request") { self.model.cancelTools() }
+                    } else if self.model.runsTools {
+                        Button("Stop using this Mac for tools…") {
+                            self.model.confirmation = .stopTools(claw: claw, device: InstanceIdentity.displayName)
+                        }
+                    } else {
+                        Button("Use this Mac for tools…") {
+                            self.model.confirmation = .startTools(claw: claw, device: InstanceIdentity.displayName)
+                        }
+                    }
+                }.disabled(self.model.busy)
                 Button("Open Dashboard") { self.model.retryPrimarySelection() }.disabled(self.model.busy)
                 if needsSignIn { self.signInAgain(claw) }
             case let .owner(claw, device, runsTools, approvedWith, needsSignIn):
