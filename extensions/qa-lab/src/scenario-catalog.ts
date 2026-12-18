@@ -562,17 +562,79 @@ function listQaScenarioYamlPaths(): string[] {
   return qaScenarioYamlPathsCache;
 }
 
-export function readQaBootstrapScenarioCatalog() {
+const e2eManifestPath = "qa/e2e-scenarios.yaml";
+const e2ePath = qaScenarioRepoRefSchema.refine(
+  (file) => file.endsWith(".e2e.test.ts") || file === "src/gateway/gateway.test.ts",
+);
+const e2eManifest = z.strictObject({
+  vitest: z.array(e2ePath),
+  playwright: z.array(e2ePath),
+  pty: z.array(e2ePath),
+});
+let e2eScenarios: QaTestFileScenario[] | undefined;
+
+export function readQaE2eScenarios(): QaTestFileScenario[] {
+  if (e2eScenarios) {
+    return e2eScenarios;
+  }
+  const source = readTextFile(e2eManifestPath);
+  if (!source) {
+    return [];
+  }
+  const manifest = parseQaYamlWithContext(
+    e2eManifest,
+    YAML.parse(source) as unknown,
+    e2eManifestPath,
+  );
+  const ids = new Set(readQaScenarioPack().scenarios.map(({ id }) => id));
+  const scenarios: QaTestFileScenario[] = [];
+  for (const lane of ["vitest", "playwright", "pty"] as const) {
+    for (const file of manifest[lane]) {
+      const name = file.replace(/(?:\.e2e)?\.test\.ts$/u, "");
+      const id = `e2e-${name.replace(/[^a-zA-Z0-9]+/gu, "-").toLowerCase()}`;
+      if (ids.has(id)) {
+        throw new Error(`duplicate qa scenario id: ${id} (${file})`);
+      }
+      ids.add(id);
+      scenarios.push({
+        id,
+        title: `E2E: ${name}`,
+        surface: lane === "playwright" ? "control-ui" : lane === "pty" ? "tui" : "runtime",
+        objective: `Run the repository E2E assertions in ${file}.`,
+        successCriteria: ["The requested file reports at least one passing test and no failures."],
+        sourcePath: e2eManifestPath,
+        codeRefs: [file],
+        execution:
+          lane === "playwright"
+            ? { kind: "playwright", path: file }
+            : {
+                kind: "vitest",
+                path: file,
+                ...(lane === "pty" ? { config: { tuiPty: true } } : {}),
+              },
+      });
+    }
+  }
+  e2eScenarios = scenarios;
+  return scenarios;
+}
+
+export function readQaBootstrapScenarioCatalog(scenarioIds: readonly string[] = []) {
   const pack = readQaScenarioPack();
+  const requested = new Set(scenarioIds.filter((id) => id.startsWith("e2e-")));
   return {
     agentIdentityMarkdown: pack.agent.identityMarkdown,
     kickoffTask: pack.kickoffTask,
-    scenarios: pack.scenarios,
+    scenarios: requested.size
+      ? [...pack.scenarios, ...readQaE2eScenarios().filter(({ id }) => requested.has(id))]
+      : pack.scenarios,
   };
 }
 
 export function readQaScenarioById(id: string): QaSeedScenarioWithSource {
-  const scenario = readQaScenarioPack().scenarios.find((candidate) => candidate.id === id);
+  const scenario = readQaBootstrapScenarioCatalog([id]).scenarios.find(
+    (candidate) => candidate.id === id,
+  );
   if (!scenario) {
     throw new Error(`unknown qa scenario: ${id}`);
   }
@@ -580,5 +642,6 @@ export function readQaScenarioById(id: string): QaSeedScenarioWithSource {
 }
 
 export function readQaScenarioExecutionConfig(id: string): Record<string, unknown> | undefined {
-  return readQaScenarioPack().scenarios.find((candidate) => candidate.id === id)?.execution?.config;
+  return readQaBootstrapScenarioCatalog([id]).scenarios.find((candidate) => candidate.id === id)
+    ?.execution?.config;
 }

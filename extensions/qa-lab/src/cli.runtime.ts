@@ -67,6 +67,7 @@ import {
 } from "./runtime-pair-lane-selection.js";
 import {
   QA_RUNTIME_PAIR_LANES,
+  readQaBootstrapScenarioCatalog,
   readQaScenarioPack,
   type QaRuntimePairLane,
   type QaSeedScenarioWithSource,
@@ -277,7 +278,10 @@ function rejectNonFlowScenarioIds(params: {
     return;
   }
   const scenarioById = new Map(
-    readQaScenarioPack().scenarios.map((scenario) => [scenario.id, scenario]),
+    readQaBootstrapScenarioCatalog(scenarioIds).scenarios.map((scenario) => [
+      scenario.id,
+      scenario,
+    ]),
   );
   const selectedScenarios = scenarioIds.flatMap((scenarioId) => {
     const scenario = scenarioById.get(scenarioId);

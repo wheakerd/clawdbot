@@ -384,6 +384,27 @@ afterEach(async () => {
   await tempDirs.cleanup();
 });
 
+it.each([
+  ["e2e-src-gateway-gateway", "src/gateway/gateway.test.ts", "vitest.e2e.config.ts"],
+  ["e2e-src-tui-tui-error-pty", "src/tui/tui-error-pty.e2e.test.ts", "vitest.tui-pty.config.ts"],
+])("routes opt-in %s through the native runner", async (id, file, config) => {
+  const commands: string[][] = [];
+  runQaTestFileScenarios.mockImplementation((params) =>
+    runNative(params, async (command) => {
+      commands.push(command.args.slice(0, 5));
+      return passNativeCommand(command);
+    }),
+  );
+  const { result } = await runSuite({ scenarioIds: [id] });
+  expect(commands).toEqual([
+    ["scripts/run-vitest.mjs", "run", "--config", `test/vitest/${config}`, file],
+  ]);
+  expect(result.scenarios).toMatchObject([
+    { name: scenarioCatalog.readQaScenarioById(id).title, status: "pass" },
+  ]);
+  expect(runQaFlowSuite).not.toHaveBeenCalled();
+});
+
 it("preserves interleaved repeated requests through the real native invocation boundary", async () => {
   const first = nativeScenario("first");
   const second = nativeScenario("second");

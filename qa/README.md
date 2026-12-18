@@ -6,6 +6,7 @@ Files:
 
 - `scenarios/index.yaml` - canonical QA scenario pack, kickoff mission, and operator identity.
 - `scenarios/<theme>/*.yaml` - one runnable scenario per YAML file.
+- `e2e-scenarios.yaml` - opt-in native E2E scenarios outside the scored pack.
 - `frontier-harness-plan.md` - big-model bakeoff and tuning loop for harness work.
 - `convex-credential-broker/` - standalone Convex v1 lease broker for pooled live credentials.
 
@@ -14,6 +15,19 @@ Key workflow:
 - `qa suite` is the executable frontier subset / regression loop.
 - `qa manual` is the scoped personality and style check after the executable subset is green.
 - `qa coverage` prints the scenario coverage inventory from scenario YAML.
+
+Run a single native file with `pnpm openclaw qa suite --scenario e2e-ui-src-e2e-about`
+for `ui/src/e2e/about.e2e.test.ts`. IDs start with `e2e-` followed by the lowercase
+repo path without `.e2e.test.ts` (or `.test.ts` for the gateway exception), with
+runs of punctuation replaced by `-`. The manifest selects the Vitest, browser, or
+TUI PTY runner. The test's own prerequisites still apply. These entries do not
+add coverage IDs, change profiles, or run in the default suite.
+
+When adding a native E2E test, either link it from a curated scenario or list it
+in the corresponding manifest section. Remove the manifest entry when promoting
+a file to a curated scenario. The linkage check counts execution paths, including
+filtered selections and the PTY evidence producer's cases, not `codeRefs` or
+individual assertions. Candidate-only `.mts` fixtures require a separate harness.
 
 Operator workflows:
 

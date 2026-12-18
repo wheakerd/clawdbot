@@ -36,9 +36,12 @@ export function buildQaScenarioCommandSteps(
   const configArgs =
     execution.kind === "playwright"
       ? ["run", "--config", "test/vitest/vitest.ui-e2e.config.ts", "--configLoader", "runner"]
-      : execution.path.endsWith(".e2e.test.ts")
-        ? ["run", "--config", "test/vitest/vitest.e2e.config.ts"]
-        : [];
+      : execution.config?.tuiPty === true
+        ? ["run", "--config", "test/vitest/vitest.tui-pty.config.ts"]
+        : execution.path.endsWith(".e2e.test.ts") ||
+            execution.path === "src/gateway/gateway.test.ts"
+          ? ["run", "--config", "test/vitest/vitest.e2e.config.ts"]
+          : [];
   const steps: QaScenarioCommandStep[] = [];
   if (execution.kind === "playwright") {
     steps.push({

@@ -545,7 +545,7 @@ async function resolveSuiteExecutionPlan(
   }
   const selectedScenarios = resolveRequestedScenarios({
     scenarioIds,
-    scenarios: params?.scenarioDefinitions ?? readQaBootstrapScenarioCatalog().scenarios,
+    scenarios: params?.scenarioDefinitions ?? readQaBootstrapScenarioCatalog(scenarioIds).scenarios,
   });
   const flowScenarios = selectedScenarios.filter((scenario) => !isQaTestFileScenario(scenario));
   const testFileScenariosByKind = new Map<QaTestFileExecutionKind, QaTestFileScenario[]>();
