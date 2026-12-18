@@ -1762,6 +1762,7 @@ function liveFixture(stateDir: string) {
   const run = Symbol("run");
   let instance: symbol | null = Symbol("instance");
   let stale = false;
+  let unlinked = false;
   let holder = "synthetic";
   let pendingPin: string | undefined;
   let leaseSigner: Parameters<LiveAuthorityInputs["exclusiveRegistration"]>[0] | undefined;
@@ -1785,9 +1786,11 @@ function liveFixture(stateDir: string) {
         subscribe: () => () => {},
         stop: async () => {},
         status: () =>
-          instance
-            ? { state: "held", holder, remainingMs: 1 }
-            : { state: stale ? "stale" : "held_elsewhere" },
+          unlinked
+            ? { state: "unlinked", clawId: identity.clawId }
+            : instance
+              ? { state: "held", holder, remainingMs: 1 }
+              : { state: stale ? "stale" : "held_elsewhere" },
       };
     },
     serverKey: () => server,
@@ -1881,6 +1884,10 @@ function liveFixture(stateDir: string) {
       pendingPin = successor;
       holder = next;
       instance = Symbol("reacquired");
+    },
+    unlink: () => {
+      instance = null;
+      unlinked = true;
     },
     release: () => {
       instance = null;
@@ -2663,6 +2670,15 @@ it("keeps member and node grants distinct through join, publication, restart and
   state,
 }) => {
   state.applyEnv();
+  await checkMemberAndNodeGrants(state.stateDir, "remove");
+});
+
+it("retires member and node grants and pairings together on unlink", async ({ state }) => {
+  state.applyEnv();
+  await checkMemberAndNodeGrants(state.stateDir, "unlink");
+});
+
+async function checkMemberAndNodeGrants(stateDir: string, action: "remove" | "unlink") {
   setRuntimeConfigSnapshot({
     gateway: {
       openclawId: { enabled: true },
@@ -2673,7 +2689,7 @@ it("keeps member and node grants distinct through join, publication, restart and
       },
     },
   });
-  const f = liveFixture(state.stateDir);
+  const f = liveFixture(stateDir);
   let service = f.open();
   try {
     const { api, plan } = await enrollFirstOwner(f, service);
@@ -2835,6 +2851,28 @@ it("keeps member and node grants distinct through join, publication, restart and
     const b = await admit(node);
     expect(a.grant.role).toBe("member");
     expect(b.grant.role).toBe("node");
+    if (action === "unlink") {
+      const captureConnections = vi.fn(() => ["member-run", "node-run"]);
+      const cancelRuns = vi.fn(async () => 2);
+      const removeNodePairings = vi.fn(async () => {});
+      service.bindEffects(async () => ({
+        captureConnections,
+        cancelRuns,
+        removeNodePairings,
+        closeConnections: vi.fn(),
+        revokeDeviceTokens: async (tokens) => [...tokens],
+      }));
+      f.unlink();
+      await service.reconcileRuntimePolicy();
+      expect(a.isCurrent()).toBe(false);
+      expect(b.isCurrent()).toBe(false);
+      expect(await readStoredClaw()).toBeUndefined();
+      expect(captureConnections).toHaveBeenCalledWith([peer(19), peer(20), peer(21)]);
+      expect(cancelRuns).toHaveBeenCalledWith(["member-run", "node-run"]);
+      expect(removeNodePairings).toHaveBeenCalledWith([peer(21)]);
+      expect(await live.setupKey(f.connection)).not.toBeNull();
+      return;
+    }
     const remove = async (op: Record<string, unknown>) => {
       const { revision, digest: stateDigest } = await live.membership.list(owner, guard);
       await live.membership.mutate(owner, { ...op, revision, digest: stateDigest }, guard);
@@ -2858,7 +2896,7 @@ it("keeps member and node grants distinct through join, publication, restart and
     await service.stop();
     clearRuntimeConfigSnapshot();
   }
-});
+}
 
 it("refuses a member device past the grant limit without changing durable authority", async ({
   state,
