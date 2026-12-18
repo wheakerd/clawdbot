@@ -8,7 +8,7 @@ import {
   type ResetReplies,
   type ResetStatus,
 } from "../../../../src/shared/openclaw-id-reset.ts";
-import type { GatewayBrowserClient } from "../../api/gateway.ts";
+import type { GatewayBrowserClient, GatewayEventListener } from "../../api/gateway.ts";
 import type { ApplicationGateway } from "../../app/gateway.ts";
 import { registerOpenClawIdDialogsEnglish } from "../../i18n/locales/en-openclaw-id-dialogs.ts";
 import { registerOpenClawIdEnglish } from "../../i18n/locales/en-openclaw-id.ts";
@@ -219,12 +219,13 @@ export function showResetDialog({ gateway, client, revision }: ResetTarget) {
             }
           }
         };
+        const onGatewayEvent: GatewayEventListener = ({ event }) => {
+          if (event === "openclawId.people.changed") {
+            void update("status");
+          }
+        };
         onSettled(() => {
-          const stopEvents = gateway.subscribeEvents((event) => {
-            if (event.event === "openclawId.people.changed") {
-              void update("status");
-            }
-          });
+          const stopEvents = gateway.subscribeEvents(onGatewayEvent);
           const stopConnection = gateway.subscribe(() => {
             if (!current()) {
               modal.finish(false);
