@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  MAX_MEMBER_PEER_KEYS,
+  MAX_OWNER_DEVICES,
   base64urlToBytes,
   bytesToBase64url,
   canonicalize,
@@ -148,6 +150,7 @@ export type ClientTrust = {
   nodes?: V2Node[];
   invites?: V2Invite[];
   previousGrantDigest?: string;
+  stagedGrantDigest?: string;
   pendingReset?: PendingReset;
   notices: { type: "notify_owners"; event: "kit_used"; ref: string }[];
 };
@@ -170,6 +173,13 @@ function validRegistration(r: Registration) {
     typeof recoveryKey === "string" &&
     recoveryKey.length === 3456 &&
     base64urlToBytes(recoveryKey).length === 2592
+  );
+}
+
+export function deviceLimitReached(subject: Subject) {
+  return (
+    subject.devices.length >=
+    (subject.registration.role === "member" ? MAX_MEMBER_PEER_KEYS : MAX_OWNER_DEVICES)
   );
 }
 
@@ -214,6 +224,9 @@ export async function advance(
       : {}),
     ...(previous?.delivery?.accepted
       ? { previousGrantDigest: previous.delivery.accepted.checkpoint.grantDigest }
+      : {}),
+    ...(previous?.delivery?.pending
+      ? { stagedGrantDigest: previous.delivery.pending.target.checkpoint.grantDigest }
       : {}),
     subjects: membership.map((subject) => Object.assign({ pending: null }, subject)),
     notices: previous?.notices ?? [],
@@ -466,7 +479,14 @@ export function createClientRecoveryOperations(owner: {
           throw new Error("OpenClaw ID publication superseded");
         }
         await commit(
-          { ...current, client_trust: { ...latest, delivery: { accepted, pending: null } } },
+          {
+            ...current,
+            client_trust: {
+              ...latest,
+              previousGrantDigest: accepted.checkpoint.grantDigest,
+              delivery: { accepted, pending: null },
+            },
+          },
           settle,
         );
       });
@@ -612,7 +632,11 @@ export function createClientRecoveryOperations(owner: {
         }
         const id = source?.authenticatedAccount(connection);
         const subject = trust.subjects.find((s) => s.registration.accountId === id);
-        if (!subject || (method === "kit" && !subject.registration.recoveryKey)) {
+        if (
+          !subject ||
+          deviceLimitReached(subject) ||
+          (method === "kit" && !subject.registration.recoveryKey)
+        ) {
           return null;
         }
         const pending = prepareClientRecovery(
@@ -656,6 +680,7 @@ export function createClientRecoveryOperations(owner: {
         const subject = trust.subjects.find((s) => s.pending?.operationId === operationId);
         if (
           !subject?.pending ||
+          deviceLimitReached(subject) ||
           !availablePeer(trust, subject.pending.peerKey) ||
           !available(trust, subject.pending.keys.mlDsa87, subject.pending.keys.ed25519)
         ) {
@@ -699,6 +724,7 @@ export function createClientRecoveryOperations(owner: {
             }
             await commit({ ...current, client_trust: next }, () => {
               assertSame(registered(), true);
+              assertSame(deviceLimitReached(subject), false);
               assertSame(decide(read()), request);
             });
             return true;
