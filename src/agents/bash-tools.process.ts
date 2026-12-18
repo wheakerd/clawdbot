@@ -266,6 +266,11 @@ export async function awaitRunJob(
       const running = listRunJobs(scopeKey).filter(
         (session) => !session.exited || session.finalizing,
       );
+      for (const session of running) {
+        if (!session.exited && isWritableStdin(session.stdin)) {
+          session.stdin.end();
+        }
+      }
       if (exited().length === 0 && running.length > 0 && !signal?.aborted) {
         await Promise.race([aborted.promise, ...running.map(waitForExecSession)]);
       }

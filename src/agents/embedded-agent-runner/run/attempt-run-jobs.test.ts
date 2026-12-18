@@ -127,6 +127,48 @@ it("waits for an accepted exec that is still starting before deciding there is n
   });
 });
 
+it(
+  "ends input for a run job that registers while collection waits for exec startup",
+  { timeout: 10_000 },
+  async () => {
+    const started = createDeferredCore();
+    await runWithInFlightExecWork(new AsyncWorkScope(), async () => {
+      const accepted = trackInFlightExecWork(async () => {
+        await started.promise;
+        const job = createProcessSessionFixture({
+          id: "reader",
+          backgrounded: true,
+          cleanupMs: 60_000,
+          maxOutputChars: 80_000,
+          pendingMaxOutputChars: 80_000,
+        });
+        Object.assign(job, {
+          scopeKey,
+          agentId: "main",
+          sessionKey: scopeKey,
+          runWaitsForExit: true,
+        });
+        job.stdin = {
+          write: () => {},
+          end: () => {
+            if (job.exited) {
+              return;
+            }
+            appendOutput(job, "stdout", "STDIN_CLOSED");
+            markExited(job, 0, null, "completed");
+          },
+        };
+        addSession(job);
+      });
+      const delivery = deliver();
+      started.resolve();
+      await accepted;
+      const { sent } = await delivery;
+      expect(sent[0]).toContain("STDIN_CLOSED");
+    });
+  },
+);
+
 function installHook(
   hookName: "tool_result_persist" | "before_message_write",
   handler: (event: {
