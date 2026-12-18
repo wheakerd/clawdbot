@@ -233,6 +233,7 @@ export function createResetRelay(relay: CeremonyRelay, host: ResetRelayHost) {
     if (!committed) {
       throw new Error("The reset was refused before it changed anything");
     }
+    signal.throwIfAborted();
     host.adopt(staged);
     await finish(signal, staged);
   }
@@ -394,6 +395,7 @@ export function createResetRelay(relay: CeremonyRelay, host: ResetRelayHost) {
           { gatewayKeyId: staged.gatewayKeyId, impact, expiresAtMs },
           controller.signal,
         );
+        controller.signal.throwIfAborted();
         set({
           state: "waiting_keys",
           requestId,
@@ -435,6 +437,13 @@ export function createResetRelay(relay: CeremonyRelay, host: ResetRelayHost) {
         void host.discard(staged).catch(() => undefined);
       }
       return true;
+    },
+    retire() {
+      run?.abort();
+      run = undefined;
+      localStart = published = false;
+      staged = keys = approval = plan = undefined;
+      set({ state: "idle" });
     },
     stop() {
       run?.abort();

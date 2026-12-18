@@ -16,7 +16,7 @@ import {
 } from "../../../packages/openclaw-id-protocol/src/index.js";
 import { createOpenClawIdAuthority, type OpenClawIdAuthority } from "./authority.js";
 import type { EnrollRelay } from "./ceremony-relay.js";
-import { readStoredClaw, writeStoredClaw, type StoredClaw } from "./claw-store.js";
+import { clearStoredClaw, readStoredClaw, writeStoredClaw, type StoredClaw } from "./claw-store.js";
 import type {
   ClientRecoveryTrustSource,
   ClientTrust,
@@ -301,6 +301,7 @@ export async function createLiveAuthority(
         const stored = await readStoredClaw();
         return stored && requireV2(stored);
       },
+      clear: clearStoredClaw,
       write: (record, ...rest) => writeStoredClaw(requireV2(record), ...rest),
       clientRecovery: source,
     },
@@ -660,6 +661,23 @@ export async function createLiveAuthority(
           return { receipt, grant: admitted, isCurrent };
         },
       };
+    },
+    async retire(clawId: string) {
+      const assertRetired = () => {
+        const lease = registration.status();
+        if (lease.state !== "unlinked" || lease.clawId !== clawId) {
+          throw new Error("Discovery has not retired this claw");
+        }
+      };
+      assertRetired();
+      if (trust()?.binding.clawId !== clawId) {
+        return;
+      }
+      resetRelay?.retire();
+      if (await authority.retireClientTrust(clawId, assertRetired)) {
+        attempt = undefined;
+        signer = staged = retiring = undefined;
+      }
     },
     async setupKey(connection: object) {
       const context = structuredClone(inputs.localSetup(connection));
