@@ -345,13 +345,11 @@ Omit `channel` and `target` to reply to the current conversation. ClawHub suppli
 
 ## Side chat
 
-Side chat answers questions about the selected session and its project without entering or interrupting the main run. Open it from **Panels**, with Shift-Command-S (Apple) or Ctrl-Shift-S, or by typing `/btw` or `/side` (optionally followed by a question) in the main composer.
+Side chat opens a fork of the current conversation in a split pane. Open it from **Panels**, with Shift-Command-S (Apple) or Ctrl-Shift-S, or by typing `/btw` or `/side`. Add a question after either command to send it in the fork. If the original session is running, the fork starts at the last completed assistant message.
 
-- It uses read-only access to the session's history, search, and agent workspace, loading a bounded snapshot on the first question. It never enters `chat.history`.
-- Each person has a private thread per session; connections without a personal identity (such as a shared Gateway token) share one. Threads live in Gateway memory and are cleared by **Clear side chat**, closing the desktop tab, a Gateway restart, idle expiry, or resetting or deleting the session.
-- The Control UI keeps the latest 24 turns. Answers fit a 48 KiB text budget per thread. After a minute, it shows **Still waiting for an answer**; each question has a five-minute limit. **Stop side chat answer** stops just that question.
-- Its toolbar attaches images (image-capable model required), suggests emoji, dictates, and picks the model, effort, and speed for Side chat only. **Default** follows the utility chain.
-- When the session's primary model runs on a CLI runtime such as `claude-cli`, no utility model is set, and direct provider auth is unavailable, Side chat answers through that CLI runtime as a tool-free one-shot question without image support.
+**Ask in side chat** places the selected passage and your comment in the new composer's draft. Review it and send when ready. The original conversation keeps its draft and does not receive the reply.
+
+The fork uses the normal session permissions and model controls. It is a separate conversation, not a private read-only observer. Closing the pane leaves the session in the sidebar. Archive it when you are done. On narrow screens, only the active pane appears.
 
 ### Session headline
 
