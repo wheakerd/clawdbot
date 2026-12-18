@@ -181,6 +181,10 @@ export function showResetDialog({ gateway, client, revision }: ResetTarget) {
             if (modal.settled) {
               return;
             }
+            if (next.state === "idle" && state() === "published" && action === "status") {
+              modal.finish(true);
+              return;
+            }
             if (next.state === "idle" || (action === "review" && !resetInProgress(next.state))) {
               const preview = await request("preview");
               if (!modal.settled) {
