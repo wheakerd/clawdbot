@@ -5,6 +5,8 @@ scenario:
   surface: gateway
   category: gateway.session-apis
   coverage:
+    primary:
+      - containers.worker-launch-admission
     secondary:
       - gateway.remote-execution-safeguards
   objective: Prove that a paired-node worker turn with a valid user admission reaches the worker and completes, and that revoking run or placement authority while the launch is in flight stops the turn before any worker turn I/O.

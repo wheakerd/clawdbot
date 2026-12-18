@@ -5,6 +5,8 @@ scenario:
   surface: gateway
   category: gateway.nodes-and-remote-capabilities
   coverage:
+    primary:
+      - gateway.paired-worker-capacity-recovery
     secondary:
       - gateway.node-inventory
       - gateway.session-apis-session-status

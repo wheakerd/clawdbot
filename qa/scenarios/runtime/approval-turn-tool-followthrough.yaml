@@ -5,7 +5,7 @@ scenario:
   surface: harness
   runtimePairLane: core
   coverage:
-    secondary:
+    primary:
       - agent-runtime.approval-flow-followthrough
   objective: Verify a short approval like "ok do it" triggers immediate tool use instead of fake-progress narration.
   successCriteria:

@@ -5,6 +5,8 @@ scenario:
   surface: gateway
   category: gateway.session-apis
   coverage:
+    primary:
+      - containers.worker-turn-recovery
     secondary:
       - gateway.session-apis-sessions-list
   objective: Prove a paired-node worker can disappear during a streamed turn without losing or duplicating its already committed transcript prefix, silently hanging the turn, or breaking redispatch context; prove that real worker disk-space projections are evicted after reclaim.
