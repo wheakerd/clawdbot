@@ -94,7 +94,7 @@ export const cronRunsHandler: GatewayRequestHandler = async (options) => {
           entryFilter: visibility
             ? (entry) =>
                 visibleIds.has(entry.jobId) &&
-                (!entry.sessionKey || visibility(entry.sessionKey, p.agentId))
+                (!entry.sessionKey || visibility(entry.sessionKey, p.agentId, entry))
             : undefined,
         };
       }
@@ -119,7 +119,7 @@ export const cronRunsHandler: GatewayRequestHandler = async (options) => {
             ? { [jobId!]: matchedJob.name }
             : undefined,
         entryFilter: visibility
-          ? (entry) => !entry.sessionKey || visibility(entry.sessionKey, matchedJob?.agentId)
+          ? (entry) => !entry.sessionKey || visibility(entry.sessionKey, matchedJob?.agentId, entry)
           : undefined,
       };
     };
