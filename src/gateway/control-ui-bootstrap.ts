@@ -77,7 +77,7 @@ export async function prepareControlUiBootstrapConfig(
         requestAuth.operatorScopes,
       ).allowed
         ? import("./control-ui-plugin-assets.js").then(({ listControlUiPluginCatalog }) =>
-            listControlUiPluginCatalog().then(
+            listControlUiPluginCatalog(basePath).then(
               ({ plugins }) => plugins,
               () => [],
             ),
