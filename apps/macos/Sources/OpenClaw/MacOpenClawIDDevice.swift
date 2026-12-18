@@ -335,7 +335,11 @@ final class MacOpenClawIDDeviceStore {
                     identity: enrolled.identity,
                     verifiedTarget: { (enrolled.serverKey, enrolled.relayURL) },
                     close: {},
-                    verifiedChannel: { try await route.resolve() })
+                    verifiedChannel: { try await route.resolve() },
+                    signMembership: { statement in
+                        try route.requireSelected()
+                        return try enrolled.channel.dashboardMembershipProof(statement)
+                    })
             }
             let peer = try await OpenClawIDNodeIdentity.loadOrCreate(store: OpenClawIDNodeIdentityKeychainStore(
                 enrollmentID: device.deviceEnrollmentID, purpose: .devicePeer))
@@ -451,14 +455,18 @@ private final class MacOpenClawIDV2Route {
         self.route = OpenClawIDV2DialRoute(channel)
     }
 
-    func resolve() async throws -> OpenClawIDV2Channel {
+    func requireSelected() throws {
         guard self.store.load()?.sameOperator(as: self.device) == true else { throw CancellationError() }
+    }
+
+    func resolve() async throws -> OpenClawIDV2Channel {
+        try self.requireSelected()
         do {
             let channel = try await self.route.resolve(
                 session: self.store.session(for: self.device),
                 discovery: OpenClawIDDiscoveryAccount(origin: self.device.discoveryOrigin),
                 persist: { try await self.persist($0) })
-            guard self.store.load()?.sameOperator(as: self.device) == true else { throw CancellationError() }
+            try self.requireSelected()
             return channel
         } catch OpenClawIDNodeEnrollmentError.ownerReset {
             await self.store.remove(self.device, origin: .elsewhere)

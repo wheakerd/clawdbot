@@ -1213,6 +1213,8 @@ extension DashboardManager {
             websiteDataStore: configuration.operatorDataStore ?? browserStore?.dataStore ?? self.websiteDataStore,
             isolatesReadingTabs: configuration.operatorDataStore != nil,
             cookieRule: configuration.operatorCookieRule,
+            membershipSigner: configuration.operatorCookieRule == nil ? nil :
+                MacOpenClawIDOperatorRoute.shared.membershipSigner(for: configuration.url),
             updater: self.updater,
             updateBridgeEnabled: primaryLocal && Self.updateBridgeEnabled(mode: configuration.mode),
             tlsParams: configuration.tlsParams,
