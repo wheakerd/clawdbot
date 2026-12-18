@@ -63,3 +63,4 @@ export * from "./v2/discovery-projection.js";
 export * from "./v2/reset.js";
 export * from "./v2/channel.js";
 export * from "./v2/registration-lease.js";
+export * from "./v2/join.js";
