@@ -75,8 +75,10 @@ export function createTunnelChannelOwner(
         return refuse();
       }
       const { clawId, generation, grantId } = grant;
-      const principal = Object.freeze({
-        kind: "owner" as const,
+      const principal: OpenClawIdTunnelPrincipal = Object.freeze({
+        ...(grant.role === "member"
+          ? { kind: "member" as const, accountId: grant.accountId, role: grant.memberRole }
+          : { kind: grant.role }),
         peerKey: existing.peerKey,
         authority: Object.freeze({ v: 2 as const, clawId, generation, grantId }),
       });

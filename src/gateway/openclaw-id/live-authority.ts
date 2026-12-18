@@ -24,12 +24,13 @@ import type {
 } from "./client-recovery-operations.js";
 import { createDeviceEnrollment } from "./device-enrollment.js";
 import { registrationForRun, type RegistrationOwner } from "./exclusive-registration.js";
-import type { GrantPublisher } from "./grant-publisher.js";
+import { project, type GrantPublisher } from "./grant-publisher.js";
 import type { BindingApproval, LocalBindingOwner } from "./joint-binding.js";
 import {
-  ownerInventory,
+  publicationListing,
+  subjectGrant,
   ownerScopeDigest,
-  validateOwnerTrust,
+  validateLiveTrust,
 } from "./live-authority-inventory.js";
 import {
   discardStagedV2GatewaySigner,
@@ -38,6 +39,7 @@ import {
   stageV2GatewaySigner,
   type V2GatewaySigner,
 } from "./live-authority-key.js";
+import { createMembershipApprovals } from "./membership-approval.js";
 import type { LeaseSigner } from "./registration-lease.js";
 import { createResetRelay, type CeremonyRelay } from "./reset-relay.js";
 import { resetSchedulePreview } from "./reset-schedule-preview.js";
@@ -47,16 +49,20 @@ export type BrowserChannelStart = Pick<
 > & { hello: Bytes };
 export type BrowserChannelAdmission = {
   receipt: Bytes;
-  grant: Readonly<{
-    v: 2;
-    clawId: string;
-    generation: string;
-    bindingDigest: string;
-    accountId: string;
-    role: "owner";
-    grantId: string;
-    scopeDigest: string;
-  }>;
+  grant: Readonly<
+    {
+      v: 2;
+      clawId: string;
+      generation: string;
+      bindingDigest: string;
+      grantId: string;
+      scopeDigest: string;
+    } & (
+      | { role: "owner"; accountId: string }
+      | { role: "member"; accountId: string; memberRole: string }
+      | { role: "node"; nodeId: string }
+    )
+  >;
   isCurrent(): boolean;
 };
 export type LocalSetup = {
@@ -176,7 +182,7 @@ export async function createLiveAuthority(
       }) === true
     );
   }
-  function subjectFor(binding: ClientTrust["binding"]) {
+  function subjectFor(binding: ClientTrust["binding"], id?: string) {
     if (!active() || !signer) {
       return null;
     }
@@ -184,7 +190,9 @@ export async function createLiveAuthority(
     if (stored) {
       return equal(stored.binding, binding) &&
         stored.publicBinding?.gatewayKey === signer.gatewayKey
-        ? stored.subjects[0]
+        ? stored.subjects.find(
+            (s) => s.registration.accountId === (id ?? stored.publicBinding?.accountId),
+          )
         : null;
     }
     if (
@@ -209,16 +217,24 @@ export async function createLiveAuthority(
   }
   function resetInventory() {
     const stored = trust();
+    if (!stored) {
+      return null;
+    }
+    const invites = (stored.invites ?? []).filter((invite) => invite.expiresAtMs > Date.now());
     return {
-      hostname: stored?.publicBinding?.hostname ?? null,
-      members: 0,
-      ownerDevices: stored?.subjects.reduce((n, s) => n + s.devices.length, 0) ?? null,
-      memberDevices: 0,
-      nodes: 0,
-      openInvites: 0,
+      hostname: stored.publicBinding?.hostname ?? null,
+      members: stored.subjects.filter((s) => s.member).length,
+      ownerDevices: stored.subjects
+        .filter((s) => !s.member)
+        .reduce((n, s) => n + s.devices.length, 0),
+      memberDevices: stored.subjects
+        .filter((s) => s.member)
+        .reduce((n, s) => n + s.devices.length, 0),
+      nodes: stored.nodes?.length ?? 0,
+      openInvites: invites.filter((i) => !i.pending).length,
       pendingApprovals:
-        stored?.subjects.filter((s) => s.pending && s.pending.expiresAtMs > Date.now()).length ??
-        null,
+        invites.filter((i) => i.pending).length +
+        stored.subjects.filter((s) => s.pending && s.pending.expiresAtMs > Date.now()).length,
     };
   }
   const source: ClientRecoveryTrustSource = {
@@ -238,11 +254,11 @@ export async function createLiveAuthority(
     resetInventory,
     publishedReset: () => false,
     liveGrant(binding, id) {
-      const subject = subjectFor(binding);
+      const subject = subjectFor(binding, id);
       if (!subject || subject.registration.accountId !== id) {
         return null;
       }
-      return { role: "owner", accountId: id, grantId: subject.registration.grantId, scopeDigest };
+      return subjectGrant(subject, scopeDigest);
     },
     async notifyOwners(id, notice) {
       const stored = trust();
@@ -258,18 +274,14 @@ export async function createLiveAuthority(
         if (!subject || !serverKey) {
           return null;
         }
-        const owners = subject.devices.map(({ keys, peerKey }) => ({
-          deviceKey: keys.ed25519,
-          peers: [peerKey],
-        }));
-        return {
-          membershipRevision: trust()?.revision ?? 1,
-          inventory: ownerInventory(subject, scopeDigest),
-          owners,
-          members: [],
-          nodes: [],
+        const current = trust();
+        return publicationListing(
+          current?.subjects ?? [subject],
+          current?.nodes ?? [],
+          scopeDigest,
+          current?.revision ?? 1,
           serverKey,
-        };
+        );
       },
       async sign(digest, message) {
         if (active() && signingSuccessor && staged && digest !== trust()?.binding.bindingDigest) {
@@ -311,7 +323,7 @@ export async function createLiveAuthority(
   );
   const record = await authority.load();
   if (record?.client_trust) {
-    const binding = await validateOwnerTrust(record.client_trust, scopeDigest);
+    const binding = await validateLiveTrust(record.client_trust, scopeDigest);
     if (record.hostname !== binding.hostname || record.claw_id !== binding.clawId) {
       throw new Error("OpenClaw ID installation does not match binding");
     }
@@ -458,7 +470,7 @@ export async function createLiveAuthority(
   }
   const stopNotices = registration.subscribe(deliverNotices);
   deliverNotices();
-  function settledOwner() {
+  function settledInventory() {
     const stored = trust();
     const binding = stored?.publicBinding;
     const accepted = stored?.delivery?.accepted;
@@ -486,23 +498,19 @@ export async function createLiveAuthority(
     if (!listing || listing.serverKey !== serverKey) {
       return null;
     }
-    const peers = listing.owners.flatMap((owner) => owner.peers).toSorted();
+    const projected = project(listing);
+    const rows = {
+      members: projected.members.toSorted((a, b) => (a.accountId < b.accountId ? -1 : 1)),
+      ownerPeerKeys: projected.ownerPeerKeys.toSorted(),
+      memberPeerKeys: projected.memberPeerKeys.toSorted(),
+      nodePeerKeys: projected.nodePeerKeys.toSorted(),
+    };
+    const peers = [...rows.ownerPeerKeys, ...rows.memberPeerKeys, ...rows.nodePeerKeys];
     if (!peers.length || peers.includes(serverKey) || new Set(peers).size !== peers.length) {
       return null;
     }
-    const subject = stored.subjects[0];
-    const { accountId, clawId, generation } = binding;
+    const { clawId, generation } = binding;
     const { bindingDigest } = stored.binding;
-    const grant = source.liveGrant(stored.binding, accountId);
-    if (
-      !subject ||
-      grant?.role !== "owner" ||
-      grant.grantId !== subject.registration.grantId ||
-      subject.devices.some((device) => device.scopeDigest !== grant.scopeDigest)
-    ) {
-      return null;
-    }
-    const rows = { members: [], ownerPeerKeys: peers, memberPeerKeys: [], nodePeerKeys: [] };
     if (
       createHash("sha256")
         .update("openclaw/discovery-rows/v2\0" + canonicalize(rows))
@@ -526,12 +534,10 @@ export async function createLiveAuthority(
             (now.revision > stored.revision &&
               now.delivery?.accepted?.serverKey === serverKey &&
               equal(now.delivery.accepted.route, accepted.route) &&
-              now.delivery.accepted.checkpoint.membershipRevision >= stored.revision &&
-              subject.devices.every((device, i) => now.subjects[0]?.devices[i] === device))) &&
+              now.delivery.accepted.checkpoint.membershipRevision >= stored.revision)) &&
           now.publicBinding === binding &&
           registered() &&
-          inputs.serverKey() === serverKey &&
-          equal(source.liveGrant(now.binding, accountId), grant),
+          inputs.serverKey() === serverKey,
         );
       } catch {
         valid = false;
@@ -542,12 +548,10 @@ export async function createLiveAuthority(
       binding,
       accepted,
       key,
-      subject,
-      accountId,
+      stored,
       clawId,
       generation,
       bindingDigest,
-      grant,
       isCurrent,
       peers,
       seq: stored.revision,
@@ -556,16 +560,15 @@ export async function createLiveAuthority(
   const api = {
     browserMembership() {
       try {
-        const current = settledOwner();
+        const current = settledInventory();
         if (current && current.isCurrent()) {
           return {
             seq: current.seq,
             admitted: current.peers,
-            authority: {
-              v: 2 as const,
-              clawId: current.clawId,
-              generation: current.generation,
-              grantId: current.grant.grantId,
+            principal(peerKey: string) {
+              return current.isCurrent() && current.peers.some((key) => key === peerKey)
+                ? authority.currentV2Peer(peerKey)
+                : undefined;
             },
             isCurrent: current.isCurrent,
           };
@@ -589,24 +592,49 @@ export async function createLiveAuthority(
       ) {
         return null;
       }
-      const current = settledOwner();
+      const current = settledInventory();
       if (!current || current.accepted.serverKey !== serverKey) {
         return null;
       }
-      const {
-        binding,
-        accepted,
-        key,
-        subject,
-        accountId,
-        clawId,
-        generation,
-        bindingDigest,
-        grant,
-        isCurrent,
-      } = current;
-      const device = subject.devices.find((d) => d.peerKey === clientKey);
-      if (!device || !isCurrent()) {
+      const { binding, accepted, key, stored, clawId, generation, bindingDigest } = current;
+      const subject = stored.subjects.find((s) => s.devices.some((d) => d.peerKey === clientKey));
+      const node = stored.nodes?.find((n) => n.peerKey === clientKey);
+      const device = node ?? subject?.devices.find((d) => d.peerKey === clientKey);
+      const grant = node
+        ? {
+            role: "node" as const,
+            nodeId: node.nodeId,
+            grantId: node.grantId,
+            scopeDigest: node.scopeDigest,
+          }
+        : subject
+          ? {
+              ...subjectGrant(subject, scopeDigest),
+              ...(subject.member
+                ? { role: "member" as const, memberRole: subject.member.role }
+                : { role: "owner" as const }),
+            }
+          : null;
+      if (!device || !grant) {
+        return null;
+      }
+      const isCurrent = () => {
+        if (!current.isCurrent()) {
+          return false;
+        }
+        const now = trust();
+        if (node) {
+          return now?.nodes?.includes(node) === true;
+        }
+        const activeSubject = now?.subjects.find((s) => s.registration.grantId === grant.grantId);
+        return Boolean(
+          activeSubject &&
+          activeSubject.registration.accountId === subject?.registration.accountId &&
+          activeSubject.devices.some((d) => d === device) &&
+          activeSubject.member?.scopeDigest === subject?.member?.scopeDigest,
+        );
+      };
+      if (!isCurrent()) {
         return null;
       }
       const first = new Uint8Array(hello);
@@ -620,7 +648,7 @@ export async function createLiveAuthority(
           serverKey,
           channelBinding: connection,
           keys: device.keys,
-          role: "owner",
+          role: grant.role,
           grantId: grant.grantId,
           scopeDigest: grant.scopeDigest,
         },
@@ -641,10 +669,7 @@ export async function createLiveAuthority(
         clawId,
         generation,
         bindingDigest,
-        accountId,
-        role: "owner" as const,
-        grantId: grant.grantId,
-        scopeDigest: grant.scopeDigest,
+        ...grant,
       });
       return {
         challenge: answer.challenge,
@@ -789,6 +814,43 @@ export async function createLiveAuthority(
         deliverNotices();
       }
       return ok;
+    },
+    approvals: createMembershipApprovals(trust),
+    membership: authority.liveMembership,
+    async serveJoins(signal: AbortSignal) {
+      const stored = trust();
+      const relay = ceremony?.relay;
+      const lease = registration.status();
+      if (
+        !stored?.delivery?.accepted ||
+        stored.pendingReset ||
+        !relay?.listJoins ||
+        !relay.postJoinResult ||
+        lease.state !== "held" ||
+        !active()
+      ) {
+        return;
+      }
+      const { clawId } = stored.binding;
+      const held = registrationFor(stored.binding);
+      if (!held) {
+        return;
+      }
+      const guard = () => {
+        signal.throwIfAborted();
+        if (!active() || !held()) {
+          throw new Error("Join registration changed");
+        }
+      };
+      const mail = await relay.listJoins(clawId, lease.holder, signal);
+      for (const item of mail) {
+        guard();
+        const result = await authority.liveMembership.receive(item, guard);
+        if (result) {
+          guard();
+          await relay.postJoinResult(clawId, lease.holder, item.requestId, result, signal);
+        }
+      }
     },
     enrollment: createDeviceEnrollment({
       relay: ceremony?.relay,

@@ -90,7 +90,42 @@ type PendingReset = Omit<Reset, "successor"> & {
   publication?: Omit<ResetPublication, "evidence">;
 };
 
-type Subject = {
+export type V2Node = {
+  nodeId: string;
+  grantId: string;
+  keyId: string;
+  scopeDigest: string;
+  keys: BrowserDeviceKeys;
+  peerKey: ClientRecoveryRequest["peerKey"];
+  description: import("../../../packages/openclaw-id-protocol/src/index.js").NodeDescription;
+  enrolledAtMs: number;
+  operationId: string;
+  parentPeerKey?: string;
+};
+export type V2Invite = {
+  inviteId: string;
+  secret: string;
+  label: string;
+  expiresAtMs: number;
+  pending?: {
+    requestedAtMs: number;
+    requestId: string;
+    code: string;
+    request: import("../../../packages/openclaw-id-protocol/src/index.js").JoinRequest;
+    email: string | null;
+  };
+} & (
+  | {
+      kind: "member";
+      role: string;
+      audience: { kind: "account_id" | "email"; value: string };
+      profileId?: string;
+      placeholder?: true;
+    }
+  | { kind: "node"; parentPeerKey?: string }
+);
+export type Subject = {
+  member?: { role: string; scopeDigest: string };
   registration: Registration;
   devices: {
     keys: BrowserDeviceKeys;
@@ -98,6 +133,8 @@ type Subject = {
     scopeDigest: string;
     operationId: string;
     enrolledAtMs: number;
+    label?: string;
+    approvedBy?: string;
   }[];
   pending: ClientRecoveryRequest | null;
 };
@@ -108,6 +145,9 @@ export type ClientTrust = {
   revision: number;
   digest: string;
   subjects: Subject[];
+  nodes?: V2Node[];
+  invites?: V2Invite[];
+  previousGrantDigest?: string;
   pendingReset?: PendingReset;
   notices: { type: "notify_owners"; event: "kit_used"; ref: string }[];
 };
@@ -133,23 +173,34 @@ function validRegistration(r: Registration) {
   );
 }
 
-export async function recoveryMembership(binding: Binding, revision: number, subjects: Subject[]) {
-  const membership = subjects.map(({ registration, devices }) => ({ registration, devices }));
+export async function recoveryMembership(
+  binding: Binding,
+  revision: number,
+  subjects: Subject[],
+  nodes: V2Node[] = [],
+) {
+  const membership = subjects.map(({ registration, devices, member }) =>
+    member ? { registration, devices, member } : { registration, devices },
+  );
   const digest = bytesToBase64url(
     await sha256(
-      utf8("openclaw/client-recovery/state/v2\0" + canonicalize({ binding, revision, membership })),
+      utf8(
+        "openclaw/client-recovery/state/v2\0" +
+          canonicalize({ binding, revision, membership, ...(nodes.length ? { nodes } : {}) }),
+      ),
     ),
   );
   return { membership, digest };
 }
 
-async function advance(
+export async function advance(
   previous: ClientTrust | undefined,
   binding: Binding,
   subjects: Subject[],
+  nodes = previous?.binding.generation === binding.generation ? (previous.nodes ?? []) : [],
 ): Promise<ClientTrust> {
   const revision = (previous?.revision ?? 0) + 1;
-  const { membership, digest } = await recoveryMembership(binding, revision, subjects);
+  const { membership, digest } = await recoveryMembership(binding, revision, subjects, nodes);
   return {
     binding,
     ...(previous?.delivery ? { delivery: previous.delivery } : {}),
@@ -157,11 +208,14 @@ async function advance(
       previous?.binding.bindingDigest === binding.bindingDigest ? previous.publicBinding : null,
     revision,
     digest,
-    subjects: membership.map(({ registration, devices }) => ({
-      registration,
-      devices,
-      pending: null,
-    })),
+    ...(nodes.length ? { nodes } : {}),
+    ...(previous?.binding.bindingDigest === binding.bindingDigest && previous.invites?.length
+      ? { invites: previous.invites }
+      : {}),
+    ...(previous?.delivery?.accepted
+      ? { previousGrantDigest: previous.delivery.accepted.checkpoint.grantDigest }
+      : {}),
+    subjects: membership.map((subject) => Object.assign({ pending: null }, subject)),
     notices: previous?.notices ?? [],
   };
 }
@@ -238,6 +292,7 @@ export function createClientRecoveryOperations(owner: {
     return (
       isIrohEndpointKey(peerKey) &&
       trust.delivery?.accepted?.serverKey !== peerKey &&
+      !trust.nodes?.some((node) => node.peerKey === peerKey) &&
       !trust.subjects.some(({ devices }) => devices.some((device) => device.peerKey === peerKey))
     );
   }
@@ -245,6 +300,9 @@ export function createClientRecoveryOperations(owner: {
     return (
       trust.publicBinding?.ownerKey !== mlDsa87 &&
       trust.publicBinding?.gatewayKey !== mlDsa87 &&
+      !trust.nodes?.some(
+        (node) => node.keys.mlDsa87 === mlDsa87 || node.keys.ed25519 === ed25519,
+      ) &&
       !trust.subjects.some(
         ({ registration, devices }) =>
           registration.recoveryKey === mlDsa87 ||
@@ -554,7 +612,7 @@ export function createClientRecoveryOperations(owner: {
         }
         const id = source?.authenticatedAccount(connection);
         const subject = trust.subjects.find((s) => s.registration.accountId === id);
-        if (!subject) {
+        if (!subject || (method === "kit" && !subject.registration.recoveryKey)) {
           return null;
         }
         const pending = prepareClientRecovery(
@@ -622,6 +680,12 @@ export function createClientRecoveryOperations(owner: {
               scopeDigest: request.scopeDigest,
               operationId,
               enrolledAtMs: Date.now(),
+              ...(request.role === "member"
+                ? {
+                    approvedBy:
+                      approval?.approvedBy ?? (request.method === "kit" ? "kit" : "owner"),
+                  }
+                : {}),
             };
             const subjects = trust.subjects.map((s) =>
               s === subject ? { ...s, devices: [...s.devices, device] } : s,
