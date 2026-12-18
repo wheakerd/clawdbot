@@ -79,6 +79,7 @@ export type ResetScheduler = Pick<
   | "getStoreKey"
   | "openClawIdResetImpact"
   | "suspendOpenClawIdJobs"
+  | "stopOpenClawIdRuns"
 >;
 type Suspension = Awaited<ReturnType<NonNullable<ResetScheduler["suspendOpenClawIdJobs"]>>>;
 type PendingReset = Omit<Reset, "successor"> & {

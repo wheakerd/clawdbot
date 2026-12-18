@@ -75,7 +75,13 @@ export function OpenClawIdIdentityMenu(props: SidebarIdentityMenuParams) {
   const publication = createMemo(() => {
     const owner = connection();
     const current = status();
-    if (!owner || current?.channel !== "local_operator" || !current.owner || !current.link.linked) {
+    if (
+      !owner ||
+      current?.channel !== "local_operator" ||
+      !current.owner ||
+      !current.link.linked ||
+      current.link.version === 2
+    ) {
       return null;
     }
     const read = createMemo<OpenClawIdPublication | null>(
