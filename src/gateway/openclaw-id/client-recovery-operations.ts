@@ -148,6 +148,7 @@ export type ClientTrust = {
   digest: string;
   subjects: Subject[];
   nodes?: V2Node[];
+  activity?: Record<string, number>;
   invites?: V2Invite[];
   previousGrantDigest?: string;
   stagedGrantDigest?: string;
@@ -211,6 +212,15 @@ export async function advance(
 ): Promise<ClientTrust> {
   const revision = (previous?.revision ?? 0) + 1;
   const { membership, digest } = await recoveryMembership(binding, revision, subjects, nodes);
+  const activity =
+    previous?.activity && previous.binding.generation === binding.generation
+      ? Object.fromEntries(
+          [...subjects.flatMap((s) => s.devices), ...nodes].flatMap((d) => {
+            const time = previous.activity?.[d.peerKey];
+            return time === undefined ? [] : [[d.peerKey, time]];
+          }),
+        )
+      : undefined;
   return {
     binding,
     ...(previous?.delivery ? { delivery: previous.delivery } : {}),
@@ -219,6 +229,7 @@ export async function advance(
     revision,
     digest,
     ...(nodes.length ? { nodes } : {}),
+    ...(activity ? { activity } : {}),
     ...(previous?.binding.bindingDigest === binding.bindingDigest && previous.invites?.length
       ? { invites: previous.invites }
       : {}),
