@@ -145,7 +145,11 @@ export function prepareChatSessionAbort(
     hasUnauthorizedProtectedRuns: hasUnauthorizedProtectedActiveRuns,
     hasProtectedRuns: hasProtectedActiveRuns,
   } = selectAuthorizedRpcSourceRuns(
-    chatSources.filter(({ entry }) => !isRpcSourceQueued(entry)),
+    chatSources.filter(
+      ({ entry }) =>
+        !isRpcSourceQueued(entry) ||
+        (keepQueued && entry.adapter.foregroundInput && entry.input.phase === "preparing"),
+    ),
     authority,
   );
   const hasAuthorizedGatewayRuns =

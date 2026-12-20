@@ -1,3 +1,4 @@
+import { observeDiagnosticsTimelinePhases } from "../../infra/diagnostics-timeline.js";
 import {
   toDatabaseOptions,
   type ResolvedTranscriptScope,
@@ -15,7 +16,9 @@ export async function restoreSessionTurnColdTranscript(
   options: SqliteSessionTurnOptions,
   assertCurrent: () => void,
   initialSessionEntry: SqliteSessionTurnOptions["initialSessionEntry"],
+  signal?: AbortSignal,
 ): Promise<SqliteExpectedSessionTranscriptTurnResult | undefined> {
+  using _ = observeDiagnosticsTimelinePhases("persist.turn.coldRestore");
   const {
     restoreSessionColdTranscript,
     SessionColdSourceReboundError,
@@ -61,18 +64,22 @@ export async function restoreSessionTurnColdTranscript(
               acceptSourceValidation: (validation) =>
                 acceptSessionSourceValidation(source, validation),
               readMetadata: () =>
-                owner.readColdMetadata({
-                  sessionId: scope.sessionId,
-                  env: scope.env ?? process.env,
-                }),
+                owner.readColdMetadata(
+                  {
+                    sessionId: scope.sessionId,
+                    env: scope.env ?? process.env,
+                  },
+                  signal,
+                ),
             },
             guard,
+            signal,
           );
         },
         sessionStoreLane,
       );
     } else {
-      await restoreSessionColdTranscript(target, assertCurrent, undefined, guard);
+      await restoreSessionColdTranscript(target, assertCurrent, undefined, guard, signal);
     }
   } catch (error) {
     if (error instanceof SessionColdTurnReboundError) {
