@@ -154,7 +154,6 @@ export function createPluginPromptLaunch(host: {
       confirmation,
     };
     pending = intent;
-    host.publish();
     const consent = host.consent();
     if (confirmation) {
       const confirmed = await showConfirmDialog({
@@ -189,6 +188,7 @@ export function createPluginPromptLaunch(host: {
       }
       intent.confirmation = null;
     }
+    host.publish();
     if (installed && (installed.enabled || installed.state === "needs-setup")) {
       await complete({ plugin: installed }, rowKey);
     } else if (installed) {
@@ -220,7 +220,7 @@ export function createPluginPromptLaunch(host: {
     complete,
     onMessage,
     get pending() {
-      return pending !== null || resolving !== null;
+      return resolving !== null || pending?.confirmation === null;
     },
     reset(this: void) {
       resolving?.abort();
