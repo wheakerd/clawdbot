@@ -102,6 +102,7 @@ function PickerDialog(props: {
   return (
     <openclaw-modal-dialog
       prop:initialFocus={() => (searchInput?.isConnected ? searchInput : null)}
+      ref={props.controller.setDialog}
       label={current().provider?.label ?? t("modelProviders.login.title")}
       onModal-cancel={() => current().onClose()}
     >

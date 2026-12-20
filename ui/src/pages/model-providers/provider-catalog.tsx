@@ -41,7 +41,7 @@ export function ProviderCatalog(props: {
   disabled: boolean;
   providerQuery?: string;
   searchRef: (element: HTMLInputElement) => void;
-  onConnect: (providerId: string) => void;
+  onConnect: (providerId: string, trigger: HTMLButtonElement) => void;
   onDiscover: () => void;
   discoverDisabled: boolean;
 }) {
@@ -158,7 +158,7 @@ export function ProviderCatalog(props: {
                             action: t("modelProviders.catalog.connect"),
                             name: provider().label,
                           })}
-                          onClick={() => props.onConnect(provider().id)}
+                          onClick={(event) => props.onConnect(provider().id, event.currentTarget)}
                         >
                           {t("modelProviders.catalog.connect")}
                         </button>
