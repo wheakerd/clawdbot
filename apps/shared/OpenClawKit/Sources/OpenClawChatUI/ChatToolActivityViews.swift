@@ -442,6 +442,22 @@ extension ChatToolActivityItem {
         self.call.name == "sessions_yield" && self.isConfirmedHandoff
     }
 
+    // Tools whose calls can leave the transcript entirely. On iPhone the activity dock and its Task progress
+    // sheet show the progress card, so its writes never become tool rows in any state.
+    #if os(iOS)
+    static let transcriptHiddenToolNames: Set<String> = ["sessions_yield", "progress_card"]
+    #else
+    static let transcriptHiddenToolNames: Set<String> = ["sessions_yield"]
+    #endif
+
+    /// Not a transcript row, a group step, or part of a group's count.
+    var isHiddenFromTranscript: Bool {
+        #if os(iOS)
+        if self.callName == "progress_card" { return true }
+        #endif
+        return self.isYieldContext
+    }
+
     /// Yield context is never a tool detail: a running or result-less call and a confirmed receipt
     /// hide; any other yield result stays visible (web chat-sessions-yield.ts:276-300).
     var isYieldContext: Bool {
@@ -483,12 +499,21 @@ extension OpenClawChatMessage {
         return ChatToolActivity.recordedItems(message: self).contains(where: \.isConfirmedSessionsYield)
     }
 
-    /// Whether this row has a tool row to show: hidden yield context alone leaves nothing.
+    #if os(iOS)
+    /// Its only work is progress-card writes, which the iPhone transcript never shows, so it cannot make a fold.
+    var recordsOnlyProgressUpdates: Bool {
+        let names = self.recordedToolNames
+        return !names.isEmpty && names.allSatisfy { $0 == "progress_card" } &&
+            !self.content.contains { ["thinking", "redacted_thinking"].contains($0.type?.lowercased() ?? "") }
+    }
+    #endif
+
+    /// Whether this row has a tool row to show: hidden calls alone leave nothing.
     var hasDisplayableToolActivity: Bool {
         let names = self.recordedToolNames
         guard !names.isEmpty else { return false }
-        // Only yield context can hide, so any other tool keeps the row without building items.
-        guard names.allSatisfy({ $0 == "sessions_yield" }) else { return true }
+        // Any other tool keeps the row without building items.
+        guard names.allSatisfy(ChatToolActivityItem.transcriptHiddenToolNames.contains) else { return true }
         return !ChatToolActivity.items(message: self).isEmpty
     }
 
@@ -580,7 +605,7 @@ enum ChatToolActivity {
         message: OpenClawChatMessage,
         liveTools: [OpenClawChatPendingToolCall] = []) -> [ChatToolActivityItem]
     {
-        var items = self.recordedItems(message: message, liveTools: liveTools).filter { !$0.isYieldContext }
+        var items = self.recordedItems(message: message, liveTools: liveTools).filter { !$0.isHiddenFromTranscript }
         if message.isCatalogTruncated {
             for index in items.indices where items[index].resultText != nil || items[index].outcomeText != nil {
                 items[index].isCatalogTruncated = true

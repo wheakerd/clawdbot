@@ -517,7 +517,11 @@ extension ChatTranscriptPresentation.Inputs {
             var liveToolRunIDs = state.activeRunIDs
             if let streamingTextRunID = state.streamingTextRunID {
                 #if os(iOS)
-                if !self.history.calls.contains(where: { $0.runID == streamingTextRunID && !$0.isComplete }) {
+                // A pending call the transcript never shows can't keep the stretch live.
+                if !self.history.calls.contains(where: {
+                    $0.runID == streamingTextRunID && !$0.isComplete && !ChatToolActivityItem(live: $0)
+                        .isHiddenFromTranscript
+                }) {
                     liveToolRunIDs.remove(streamingTextRunID)
                 }
                 #else
