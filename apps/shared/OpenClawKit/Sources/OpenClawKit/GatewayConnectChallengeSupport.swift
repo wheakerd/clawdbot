@@ -6,6 +6,7 @@ struct GatewayConnectChallenge: Sendable, Equatable {
     let issuedAtMs: Int64
 
     private var supportsWindowSteps = false
+    private(set) var acceptsRequestWithConnect = false
 
     func computerUse(_ descriptor: AnyCodable) -> AnyCodable {
         guard !self.supportsWindowSteps,
@@ -31,6 +32,9 @@ struct GatewayConnectChallenge: Sendable, Equatable {
         self.init(nonce: trimmed, issuedAtMs: issuedAtMs)
         self.supportsWindowSteps = payload?["capabilities"]?.arrayValue?.contains {
             $0.stringValue == "computer-run-steps"
+        } == true
+        self.acceptsRequestWithConnect = payload?["capabilities"]?.arrayValue?.contains {
+            $0.stringValue == "chat-cursor-subscribe-pipeline-v1"
         } == true
     }
 

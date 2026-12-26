@@ -1063,7 +1063,9 @@ public protocol OpenClawChatTransport: Sendable {
 
     func releaseActiveSessionSubscription() async
     func setActiveSessionKey(_ sessionKey: String) async throws
-    func subscribeWithOpeningPage(sessionKey: String) async throws -> OpenClawChatOpeningPage?
+    func subscribeWithOpeningPage(sessionKey: String, cursor: String?) async throws -> OpenClawChatOpeningPage?
+    func hasLiveConnection() async -> Bool?
+    func historyCursorDidChange(_ cursor: String?, sessionKey: String)
     func resetSession(sessionKey: String) async throws
     func compactSession(sessionKey: String) async throws
 }
@@ -1333,10 +1335,19 @@ extension OpenClawChatTransport {
             worktree: worktree)
     }
 
-    public func subscribeWithOpeningPage(sessionKey: String) async throws -> OpenClawChatOpeningPage? {
+    public func subscribeWithOpeningPage(
+        sessionKey: String,
+        cursor _: String?) async throws -> OpenClawChatOpeningPage?
+    {
         try await self.setActiveSessionKey(sessionKey)
         return nil
     }
+
+    public func hasLiveConnection() async -> Bool? {
+        nil
+    }
+
+    public func historyCursorDidChange(_: String?, sessionKey _: String) {}
 
     public func setActiveSessionKey(_: String) async throws {}
     public func releaseActiveSessionSubscription() async {}

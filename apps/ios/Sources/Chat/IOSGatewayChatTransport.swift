@@ -155,12 +155,24 @@ OpenClawComposerReplacementTransport, ChatPRReaderTransport {
             owner: self.subscriptionOwner, target: self.sessionTarget(for: sessionKey), gateway: self.gateway)
     }
 
-    func subscribeWithOpeningPage(sessionKey: String) async throws -> OpenClawChatOpeningPage? {
+    func subscribeWithOpeningPage(
+        sessionKey: String,
+        cursor: String?) async throws -> OpenClawChatOpeningPage?
+    {
         try await self.subscriptions.update(
             owner: self.subscriptionOwner,
             target: self.sessionTarget(for: sessionKey),
             gateway: self.gateway,
-            requestingOpeningPage: true)
+            openingPage: .init(cursor: cursor))
+    }
+
+    func historyCursorDidChange(_ cursor: String?, sessionKey: String) {
+        let target = self.sessionTarget(for: sessionKey)
+        Task { await self.subscriptions.setCursor(cursor, target: target, gateway: self.gateway) }
+    }
+
+    func hasLiveConnection() async -> Bool? {
+        await self.gateway.currentRoute() != nil
     }
 
     func setViewedSession(_ target: OpenClawChatSessionTarget?, owner: UUID) async {

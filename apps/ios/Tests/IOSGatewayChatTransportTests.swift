@@ -641,6 +641,25 @@ struct IOSGatewayChatTransportTests {
         }
     }
 
+    @Test func `changing chats during a reconnect releases the subscription sent with connect`() async throws {
+        try await self.withSessionTransport { transport, recorder in
+            let subscriptions = IOSChatMessageSubscriptions()
+            let owner = UUID()
+            let first = OpenClawChatSessionTarget(sessionKey: "agent:reviewer:first", agentID: nil)
+            let next = OpenClawChatSessionTarget(sessionKey: "agent:reviewer:next", agentID: nil)
+            await subscriptions.setCursor("cursor-1", target: first, gateway: transport.gateway)
+            await #expect(throws: URLError.self) {
+                try await subscriptions.update(owner: owner, target: first, gateway: GatewayNodeSession())
+            }
+            #expect(await subscriptions.requestWithConnect()?.method == "sessions.messages.subscribe")
+
+            try await subscriptions.update(owner: owner, target: next, gateway: transport.gateway)
+            let requests = await recorder.all().filter { $0.method.hasPrefix("sessions.messages.") }
+            #expect(requests.map(\.method) == ["sessions.messages.subscribe", "sessions.messages.unsubscribe"])
+            #expect(requests.map { $0.params["key"]?.value as? String } == [next.sessionKey, first.sessionKey])
+        }
+    }
+
     @Test func `active chat subscription moves and releases on the same socket`() async throws {
         try await self.withSessionTransport { transport, recorder in
             try await transport.setActiveSessionKey("agent:reviewer:first")

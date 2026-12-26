@@ -58,6 +58,28 @@ extension OpenClawChatViewModel {
         }
     }
 
+    func releaseRunsHeldAcrossGap(continuing runID: String? = nil) {
+        guard let held = self.runsHeldAcrossGap else { return }
+        self.runsHeldAcrossGap = nil
+        if let runID, held.contains(runID), self.pendingRuns == [runID] {
+            self.clearLiveRunState(for: runID)
+            self.pendingLocalUserEchoMessageIDsByRunID.removeAll()
+            self.cliAssistantStream = nil
+            self.runStartup = nil
+            self.turnToolCallsById = [:]
+            return
+        }
+        self.gapReleasedRunIDs.formUnion(held.intersection(self.pendingRuns))
+        guard self.pendingRuns.isSubset(of: held) else {
+            for runID in held.intersection(self.pendingRuns) {
+                self.clearPendingRun(runID)
+            }
+            return
+        }
+        self.clearPendingRuns()
+        self.clearStreamingActivity()
+    }
+
     func adoptRun(runId: String, bufferedText: String) {
         // A terminal ID stays retired until an authoritative session snapshot
         // explicitly removes it; late deltas/history cannot resurrect the run.

@@ -267,7 +267,7 @@ extension OpenClawChatViewModel {
             let page = firstPage
             firstPage = nil
             let openingSnapshot: OpenClawChatHistoryPayload?
-            if canonicalRead == nil, let page, request.deltaCursor == nil {
+            if canonicalRead == nil, let page, request.deltaCursor == initial.deltaCursor {
                 openingSnapshot = await page()
                 guard !Task.isCancelled, !self.isTransportDetached,
                       self.isCurrentHistoryRead(request) else { continue }
@@ -360,6 +360,10 @@ extension OpenClawChatViewModel {
             guard !Task.isCancelled, !self.isTransportDetached else { return .failed }
             if let invalidationRequest, !self.canRefreshInvalidatedHistory(invalidationRequest) {
                 return .failed
+            }
+            if self.canApplyHistory(request) {
+                self.releaseRunsHeldAcrossGap(
+                    continuing: ChatPayloadDecoding.trimmedNonEmptyString(payload.inFlightRun?.runId))
             }
             let runSnapshotApplied = request.runOwnershipGeneration == self.runOwnershipGeneration &&
                 request.id >= self.latestAppliedRunSnapshotRequestID

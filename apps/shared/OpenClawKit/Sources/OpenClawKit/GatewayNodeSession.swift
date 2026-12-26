@@ -95,6 +95,7 @@ public actor GatewayNodeSession {
     private var onInvokeCancel: (@Sendable (String) async -> Void)?
     private var onRouteInvalidated: (@Sendable () async -> Void)?
     private var hasEverConnected = false
+    private var requestWithConnect: (@Sendable () async -> GatewayRequestWithConnect?)?
     private var hasNotifiedConnected = false
     private var workerHello: (protocolVersion: Int, capabilities: [String])?
     private var serverMethods: Set<String>?
@@ -221,6 +222,7 @@ public actor GatewayNodeSession {
         }
 
         let expectedAdmissionGeneration = self.admissionGeneration
+        if let requestWithConnect { await channel.setRequestWithConnect(requestWithConnect) }
         try await channel.connect()
         guard self.channelGeneration == channelGeneration,
               self.admissionGeneration == expectedAdmissionGeneration,
@@ -236,10 +238,45 @@ public actor GatewayNodeSession {
     }
 
     public func disconnect() async {
-        let detached = self.detachChannel(resetConnectionHistory: true)
+        await self.disconnect(resetConnectionHistory: true)
+    }
+
+    public func pause() async {
+        await self.disconnect(resetConnectionHistory: false)
+    }
+
+    private func disconnect(resetConnectionHistory: Bool) async {
+        let detached = self.detachChannel(resetConnectionHistory: resetConnectionHistory)
         if detached.channel != nil || !self.isExecutingLifecycleCallback() {
             await detached.teardown?.value
         }
+    }
+
+    public func setRequestWithConnect(
+        _ provider: @escaping @Sendable () async -> GatewayRequestWithConnect?) async
+    {
+        self.requestWithConnect = provider
+        await self.channel?.setRequestWithConnect(provider)
+    }
+
+    public func request(
+        _ request: GatewayRequestWithConnect,
+        ifCurrentRoute route: GatewayNodeSessionRoute) async throws -> Data
+    {
+        guard self.isCurrentRoute(route) else { throw CancellationError() }
+        if let early = await self.channel?.takeResponseWithConnect(
+            to: request, ifCurrentConnectionGeneration: route.socketGeneration),
+            let data = try? await early.value, self.isCurrentRoute(route)
+        {
+            return data
+        }
+        return try await self.request(
+            method: request.method, params: request.params, timeoutMs: request.timeoutMs, ifCurrentRoute: route)
+    }
+
+    public func recoverAfterSuspension(replacing route: GatewayNodeSessionRoute? = nil) async {
+        if let route, !self.isCurrentRoute(route) { return }
+        await self.channel?.recoverAfterSuspension(replacing: route?.socketGeneration)
     }
 
     private func detachChannel(

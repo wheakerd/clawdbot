@@ -3819,6 +3819,23 @@ struct ChatViewModelTests {
         #expect(vm.pendingRunCount == 1 && vm.streamingAssistantText == "resumed partial")
     }
 
+    @Test @MainActor func `a reply still running after a gap stays on screen and catches up`() async throws {
+        let (transport, vm) = await makeViewModel(historyResponses: ["first partial", "text missed in the gap"].map {
+            historyPayload(inFlightRun: OpenClawChatInFlightRun(runId: "run-active", text: $0))
+        })
+        vm.load()
+        await vm.bootstrapTask?.value
+        emitAssistantText(transport: transport, runId: "run-active", text: "live partial")
+        await waitForObservedState { vm.streamingAssistantText == "live partial" }
+
+        let cleared = Mutex(false)
+        withObservationTracking { _ = vm.pendingRunCount } onChange: { cleared.withLock { $0 = true } }
+        await vm.handleTransportEvent(.seqGap)?.value
+        #expect(vm.streamingAssistantText == "text missed in the gap")
+        #expect(vm.pendingRunCount == 1)
+        #expect(!cleared.withLock { $0 })
+    }
+
     @Test @MainActor func `active history retains repeated optimistic user when new row is absent`() async throws {
         let sendGate = SessionSubscribeGate()
         let now = Date().timeIntervalSince1970 * 1000
@@ -7321,13 +7338,19 @@ struct ChatViewModelTests {
         #expect(await MainActor.run { vm.pendingToolCalls.isEmpty })
     }
 
-    @Test func `seq gap clears pending runs and auto refreshes history`() async throws {
+    @Test func `seq gap keeps the live reply until refreshed history settles it`() async throws {
         let now = Date().timeIntervalSince1970 * 1000
         let history1 = historyPayload()
         let history2 = textHistory(assistantText("resynced after gap", at: now))
 
+        let gapHistory = SessionSubscribeGate()
+        let gaps = AsyncCounter()
+
         let (transport, vm) = try await bootstrapped(makeViewModel(
             historyResponses: [history1, history2],
+            requestHistoryHook: { _ in
+                if await gaps.current() == 1 { await gapHistory.wait() }
+            },
             sendMessageStatus: "pending"))
 
         let send = try #require(await sendUserMessage(vm, text: "hello"))
@@ -7341,8 +7364,14 @@ struct ChatViewModelTests {
             vm.streamingAssistantText == "stale partial" && vm.pendingToolCalls.count == 1
         })
 
+        _ = await gaps.increment()
         let gapRefresh = await vm.handleTransportEvent(.seqGap)
+        await gapHistory.waitUntilBlocked()
+        #expect(await MainActor.run {
+            vm.pendingRunCount == 1 && vm.streamingAssistantText == "stale partial" && vm.pendingToolCalls.count == 1
+        })
 
+        await gapHistory.release()
         await gapRefresh?.value
         #expect(await MainActor.run { vm.pendingRunCount == 0 })
         #expect(await MainActor.run { vm.messages.contains(where: { $0.role == "assistant" }) })

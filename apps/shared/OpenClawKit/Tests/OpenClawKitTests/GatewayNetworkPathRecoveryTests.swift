@@ -1,4 +1,5 @@
 import Foundation
+import OpenClawProtocol
 import Synchronization
 import Testing
 @testable import OpenClawKit
@@ -536,6 +537,90 @@ struct GatewayNetworkPathRecoveryTests {
             #expect(fixture.session.snapshotMakeCount() == (wake == .beforeNonce || wake == .afterLateNonce ? 3 : 2))
             #expect(fixture.session.latestTask()?.sentRequestCount(method: "connect") == 1)
         }
+    }
+
+    @Test
+    func `returning to the app replaces an unresponsive socket without a retry delay`() async throws {
+        try await withPathRecoveryFixture { fixture in
+            try await fixture.channel.connect()
+            let generation = try #require(await fixture.channel.currentConnectionGeneration())
+            let oldSocket = try #require(fixture.session.latestTask())
+            let missed = Task { try await fixture.channel.request(method: "health", params: nil, timeoutMs: 0) }
+            await oldSocket.waitForSentRequests(method: "health", count: 1)
+
+            await fixture.channel.recoverAfterSuspension(replacing: generation)
+            await fixture.session.waitForTasks(count: 2)
+            try await fixture.channel.connect()
+            await #expect(throws: (any Error).self) { try await missed.value }
+            #expect(oldSocket.state == .canceling)
+
+            await fixture.channel.recoverAfterSuspension(replacing: generation)
+            await fixture.channel.recoverAfterSuspension(replacing: nil)
+            #expect(fixture.session.snapshotMakeCount() == 2)
+        }
+    }
+
+    @Test
+    func `returning to the app restarts only a handshake that stalled before it`() async throws {
+        let session = ScriptedGatewaySession { index in
+            index == 0
+                ? FakeGatewayWebSocketTask(challenge: (30_000_000_000, "nonce-1"))
+                : FakeGatewayWebSocketTask()
+        }
+        let channel = try GatewayChannelActor(
+            url: #require(URL(string: "ws://127.0.0.1:18789")),
+            token: nil,
+            session: WebSocketSessionBox(session: session),
+            networkPathUpdates: nil)
+        let connecting = Task { try await channel.connect() }
+        await session.made.wait(forCount: 1)
+        await channel.recoverAfterSuspension(replacing: nil)
+        #expect(session.task(1) == nil)
+
+        try await Task.sleep(for: .milliseconds(1100))
+        await channel.recoverAfterSuspension(replacing: nil)
+        await session.made.wait(forCount: 2)
+        try await connecting.value
+        await channel.shutdown()
+    }
+
+    @Test(arguments: [true, false])
+    func `a catch-up request leaves with connect only when the Gateway accepts it`(accepts: Bool) async throws {
+        let session = ScriptedGatewaySession { _ in
+            FakeGatewayWebSocketTask(
+                helloDelayNanoseconds: 300_000_000,
+                challengeCapabilities: accepts ? ["chat-cursor-subscribe-pipeline-v1"] : [])
+        }
+        let channel = try GatewayChannelActor(
+            url: #require(URL(string: "ws://127.0.0.1:18789")),
+            token: nil,
+            session: WebSocketSessionBox(session: session),
+            networkPathUpdates: nil)
+        let request = GatewayRequestWithConnect(
+            method: "sessions.messages.subscribe", params: ["key": AnyCodable("main")], timeoutMs: 5000)
+        await channel.setRequestWithConnect { request }
+        let connecting = Task { try await channel.connect() }
+        await session.made.wait(forCount: 1)
+        let socket = try #require(session.task(0))
+        if accepts {
+            await socket.waitForSentRequests(method: request.method, count: 1)
+            #expect(await channel.currentConnectionGeneration() == nil)
+        }
+        try await connecting.value
+
+        let generation = try #require(await channel.currentConnectionGeneration())
+        let early = await channel.takeResponseWithConnect(to: request, ifCurrentConnectionGeneration: generation)
+        #expect((early != nil) == accepts)
+        #expect(socket.sentRequestCount(method: request.method) == (accepts ? 1 : 0))
+        if let early {
+            let id = try #require(socket.sentRequests(method: request.method).first?["id"] as? String)
+            socket.emitResponse(id: id, payload: ["subscribed": true])
+            let answer = try await JSONSerialization.jsonObject(with: early.value) as? [String: Bool]
+            #expect(answer == ["subscribed": true])
+        }
+        let repeated = await channel.takeResponseWithConnect(to: request, ifCurrentConnectionGeneration: generation)
+        #expect(repeated == nil)
+        await channel.shutdown()
     }
 
     @Test
