@@ -65,6 +65,77 @@ struct ChatReadingPositionTests {
         }
     }
 
+    private enum ScrollAtEnd: CaseIterable {
+        case rests, dragsPastEnd, dragsPastEndAndBack, restsWhileListMoves, returnsToEnd
+        case readsOlder, readsOlderWhileListMoves, turnsBackToOlder, scrubsAway, scrubsAwayAfterResting
+
+        var follows: Bool {
+            switch self {
+            case .rests, .dragsPastEnd, .dragsPastEndAndBack, .restsWhileListMoves, .returnsToEnd: true
+            case .readsOlder, .readsOlderWhileListMoves, .turnsBackToOlder, .scrubsAway, .scrubsAwayAfterResting: false
+            }
+        }
+    }
+
+    @Test(arguments: ScrollAtEnd.allCases)
+    private func `a pill arriving under the reader's scroll keeps the end only for a reader still there`(
+        _ scroll: ScrollAtEnd)
+    {
+        var policy = ChatReadingPolicy()
+        var geometry = Self.geometry(offset: 2400, content: 3000)
+        #expect(Self.layout(&policy, geometry) == nil)
+        if scroll == .returnsToEnd {
+            geometry.offsetY = 2100
+            policy.readerMoved(geometry, pull: 300, touching: true)
+            policy.setMode(nil)
+            geometry.offsetY = 2400
+            policy.readerMoved(geometry, pull: 0, touching: false)
+        }
+        geometry.insetBottom += 52
+        policy.readerMoved(geometry, pull: 0, touching: scroll != .scrubsAway && scroll != .returnsToEnd)
+        #expect(Self.layout(&policy, geometry, interacting: true) == nil)
+        policy.setMode(nil)
+
+        switch scroll {
+        case .rests, .returnsToEnd: break
+        case .dragsPastEnd:
+            geometry.offsetY = 2410
+            policy.readerMoved(geometry, pull: -10, touching: true)
+        case .dragsPastEndAndBack:
+            geometry.offsetY = 2420
+            policy.readerMoved(geometry, pull: -20, touching: true)
+            geometry.offsetY = 2400
+            policy.readerMoved(geometry, pull: 20, touching: true)
+        case .restsWhileListMoves:
+            geometry.contentHeight += 190
+            geometry.offsetY = 2360
+            policy.readerMoved(geometry, pull: 0, touching: true)
+        case .readsOlder:
+            geometry.offsetY = 2380
+            policy.readerMoved(geometry, pull: 20, touching: true)
+        case .readsOlderWhileListMoves:
+            geometry.contentHeight += 100
+            geometry.offsetY = 2480
+            policy.readerMoved(geometry, pull: 20, touching: true)
+        case .turnsBackToOlder:
+            geometry.offsetY = 2440
+            policy.readerMoved(geometry, pull: -40, touching: true)
+            geometry.offsetY = 2410
+            policy.readerMoved(geometry, pull: 30, touching: true)
+            geometry.offsetY = 2100
+            policy.readerMoved(geometry, pull: 0, touching: false)
+        case .scrubsAway, .scrubsAwayAfterResting:
+            if scroll == .scrubsAwayAfterResting { policy.readerReleasedScroll() }
+            geometry.offsetY = 2000
+            policy.readerMoved(geometry, pull: 0, touching: false)
+        }
+        let top = Self.row(.answer("run"), y: 2500)
+        policy.readerSettled(geometry, topRow: top)
+        #expect((policy.mode == .latest) == scroll.follows)
+        let write = Self.layout(&policy, geometry, rows: [top])
+        #expect(write == (scroll.follows ? ChatReadingWrite(y: geometry.bottomOffset, reason: .follow) : nil))
+    }
+
     @Test func `a second answer does not take the reader away from the first`() {
         var policy = ChatReadingPolicy()
         let id = UUID()

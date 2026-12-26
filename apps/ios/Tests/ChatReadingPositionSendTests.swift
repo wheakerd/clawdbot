@@ -9,6 +9,11 @@ import UIKit
 struct ChatReadingPositionSendTests {
     private final class Collection: UICollectionView {
         private(set) var layoutCalls = 0
+        var isTouched = false
+
+        override var isTracking: Bool {
+            self.isTouched
+        }
 
         override func layoutIfNeeded() {
             self.layoutCalls += 1
@@ -134,6 +139,42 @@ struct ChatReadingPositionSendTests {
         collection.contentOffset.y = end - 100
         collection.layoutIfNeeded()
         #expect(abs(collection.contentOffset.y - (end - 100)) <= 0.5)
+    }
+
+    @Test func `lifting a resting finger uncovers the end after a pill arrives`() async throws {
+        let layout = UICollectionViewFlowLayout()
+        layout.itemSize = CGSize(width: 393, height: 100)
+        layout.minimumLineSpacing = 0
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        let collection = Collection(frame: window.bounds, collectionViewLayout: layout)
+        collection.contentInsetAdjustmentBehavior = .never
+        collection.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "row")
+        let position = ChatReadingPosition()
+        let marker = ChatReadingPosition.Marker(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        marker.owner = position
+        let source = Source(count: 30, marker: marker)
+        collection.dataSource = source
+        window.addSubview(collection)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let anchor = UIView()
+        collection.addSubview(anchor)
+        position.attach(from: anchor)
+        collection.layoutIfNeeded()
+        let end = collection.contentSize.height - collection.bounds.height
+        try #require(abs(collection.contentOffset.y - end) <= 0.5)
+
+        collection.isTouched = true
+        collection.contentInset.bottom = 52
+        collection.layoutIfNeeded()
+        #expect(abs(collection.contentOffset.y - end) <= 0.5, "The finger holds the transcript")
+
+        collection.isTouched = false
+        position.finishFollowing()
+        for _ in 0..<100 where abs(collection.contentOffset.y - (end + 52)) > 0.5 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(abs(collection.contentOffset.y - (end + 52)) <= 0.5)
     }
 
     @Test func redistribution() throws {
