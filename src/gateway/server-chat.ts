@@ -44,6 +44,7 @@ import type {
   GatewayBroadcastToConnIdsFn,
 } from "./server-broadcast-types.js";
 import { createAgentTextDelivery, type LivePayloadOptions } from "./server-chat-agent-text.js";
+import { retireTerminalReply } from "./server-chat-buffer.js";
 import {
   projectLifecycleChatErrorDetail,
   readChatErrorKind,
@@ -165,7 +166,7 @@ export type AgentEventHandlerOptions = {
   resolveSessionActiveRunState?: SessionEventSnapshotDependencies["resolveSessionActiveRunState"];
 };
 
-type AgentEventHandler = ((event: AgentEventPayload) => void | Promise<void>) & {
+type AgentEventHandler = ((event: AgentEventRuntimePayload) => void | Promise<void>) & {
   retireTranscript: (
     event: InternalSessionTranscriptUpdate,
     publication?: Promise<boolean>,
@@ -464,9 +465,7 @@ export function createAgentEventHandler({
             evt.data.toolErrorSummary,
           );
           const terminalSuppressErrorNotice = evt.data.suppressErrorNotice === true;
-          const terminalAssistantTranscriptIdempotencyKey = readStringValue(
-            evt.data.assistantTranscriptIdempotencyKey,
-          );
+          const lifecycleKey = readStringValue(evt.data.assistantTranscriptIdempotencyKey);
           const terminalReply = normalizeAgentRunTerminalReplySnapshot(evt.data.terminalReply);
           const terminalIsCurrent = () =>
             shouldProcessOwnedEvent(evt.runId, evt.contextClaimId, evt.lifecycleGeneration);
@@ -498,9 +497,20 @@ export function createAgentEventHandler({
             canvasBlocks.length > 0 &&
             !(run?.rawBuffer ?? run?.buffer ?? "").trim();
           const timestamp = Date.now();
-          broadcastBufferedChatDelta(terminalDelivery);
+          const terminalAssistantTranscriptIdempotencyKey =
+            lifecycleKey && run?.supersededReceipts?.has(lifecycleKey) ? undefined : lifecycleKey;
+          const saved = run?.liveTextEpoch?.terminalReply;
+          const handoff =
+            terminalState === "done" &&
+            evt.data.yielded !== true &&
+            (!terminalReply || terminalReply.disposition === "visible") &&
+            (!terminalAssistantTranscriptIdempotencyKey ||
+              terminalAssistantTranscriptIdempotencyKey === saved?.idempotencyKey)
+              ? saved
+              : undefined;
+          broadcastBufferedChatDelta(terminalDelivery, !handoff);
           const publishTerminal = (targetConnIds?: ReadonlySet<string>) => {
-            const terminalBuffer = readBuffer();
+            const terminalBuffer = readBuffer(handoff?.occurrence);
             const text = terminalBuffer.text;
             const shouldSuppressSilent = terminalReply?.disposition === "silent";
             const hasDisplayContent = Boolean(text || terminalBuffer.displayText);
@@ -518,7 +528,8 @@ export function createAgentEventHandler({
                     displayText: terminalBuffer.displayText,
                     timestamp,
                     canvasBlocks,
-                    idempotencyKey: terminalAssistantTranscriptIdempotencyKey,
+                    idempotencyKey:
+                      terminalAssistantTranscriptIdempotencyKey ?? handoff?.idempotencyKey,
                   })
                 : undefined;
             if (terminalState !== "error") {
@@ -791,7 +802,10 @@ export function createAgentEventHandler({
     });
   };
 
-  const broadcastBufferedChatDelta = (delivery: ChatDelivery) => {
+  const broadcastBufferedChatDelta = (delivery: ChatDelivery, forceClear = false) => {
+    if (!forceClear && chatRunState.runs.get(delivery.clientRunId)?.liveTextEpoch?.terminalReply) {
+      return;
+    }
     const { text, suppress } = chatRunState.resolveBuffer(delivery.clientRunId);
     broadcastChatDelta(delivery, suppress ? "" : text);
   };
@@ -1211,6 +1225,14 @@ export function createAgentEventHandler({
         return;
       }
       if (toolPhase === "start") {
+        const run = chatRunState.runs.get(clientRunId);
+        const current = run?.assistantItems?.get(run.assistantOccurrenceId);
+        if (current) {
+          current.revision = "pre-tool";
+        }
+        if (run) {
+          retireTerminalReply(run);
+        }
         updateRunToolErrorSummary?.({ runId: evt.runId, clientRunId, summary: undefined });
       } else if (toolPhase === "result") {
         updateRunToolErrorSummary?.({
