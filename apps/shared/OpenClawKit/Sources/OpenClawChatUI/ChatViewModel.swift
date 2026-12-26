@@ -446,6 +446,8 @@ public final class OpenClawChatViewModel {
     @ObservationIgnored
     var reconciledOutboxBranchScopes: Set<OpenClawChatOutboxScope> = []
     @ObservationIgnored
+    var refusedOutboxScopes: Set<OpenClawChatOutboxScope> = []
+    @ObservationIgnored
     var outboxBranchConnectionGeneration: UInt64 = 0
     @ObservationIgnored
     var bootstrapOutboxBranchStateCapture: (
