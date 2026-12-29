@@ -102,30 +102,31 @@ export function GroupedMessage(props: {
     prepareGroupedMessage(props.preparation, props.messageKey, props.options, props.onOpenSidebar),
   );
   const messageElements = useContext(TranscriptMessageElementsContext);
-  const createEntryRef = () => {
-    let element: Element | undefined;
-    let key = untrack(() => props.messageKey);
-    let entry = messageElements?.forKey(key);
-    createEffect(
-      () => props.messageKey,
-      (next) => {
-        if (next !== key) {
-          entry?.(undefined);
-          key = next;
-          entry = messageElements?.forKey(next);
-          entry?.(element);
-        }
-      },
-    );
-    return elementRef((current) => {
+  let registeredKey = untrack(() => props.messageKey);
+  let entry = messageElements?.forKey(registeredKey);
+  let element: Element | undefined;
+  const createEntryRef = () =>
+    elementRef((current) => {
       element = current;
       entry?.(current);
-      return () => entry?.(undefined);
+      return () => {
+        if (element === current) {
+          entry?.(undefined);
+          element = undefined;
+        }
+      };
     });
-  };
   createEffect(
     () => [props.options.mediaOwner, props.messageKey, state().nextPairingQrExpiresAt] as const,
     ([owner, key, expiresAt]) => {
+      if (key !== registeredKey) {
+        entry?.(undefined);
+        registeredKey = key;
+        entry = messageElements?.forKey(key);
+        if (element) {
+          entry?.(element);
+        }
+      }
       if (expiresAt === undefined) {
         return undefined;
       }
@@ -273,7 +274,6 @@ export function GroupedMessage(props: {
 }
 
 function MessageText(props: ContentProps) {
-  const streamKey = untrack(() => (props.options.isStreaming ? props.messageKey : undefined));
   const OrderedMedia = (media: { item: PositionedMedia }) => (
     <Show
       when={media.item.type === "clawhub" ? media.item : undefined}
@@ -349,7 +349,7 @@ function MessageText(props: ContentProps) {
             props.state().imageRenderOptions.openInlineImage(index, item.src)
           }
           markdown={prepared().text ?? ""}
-          messageKey={streamKey ?? props.messageKey}
+          messageKey={props.options.markdownKey ?? props.messageKey}
           options={prepared().options}
           markdownOptions={props.state().markdownRenderOptions}
           media={prepared().media}

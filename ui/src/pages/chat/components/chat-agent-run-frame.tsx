@@ -78,15 +78,15 @@ type PartResume = {
   source: ProjectedContinuationSource;
   receipt?: { key: string; elapsed: number };
 };
+type StreamBubble = { key: string; text: string; promotedMessageKey?: string };
 type PartInput = {
   part: BodyPart;
   options: AgentRunFrameOptions;
   resume?: PartResume;
-  promotedMessageKey?: string;
+  bubble?: StreamBubble;
 };
 type PartRange = {
-  part: BodyPart;
-  promotedMessageKey?: string;
+  bubble?: StreamBubble;
   dependencies: readonly unknown[];
   start: Comment;
   end: Comment;
@@ -170,8 +170,8 @@ function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
     const keys = new Set(parts.map((part) => `${part.kind}:${part.key}`));
     for (const [key, range] of ranges) {
       if (!keys.has(key)) {
-        const prior = range.part;
-        if (prior.kind === "stream" && prior.text.trim()) {
+        const prior = range.bubble;
+        if (prior && !prior.promotedMessageKey && prior.text.trim()) {
           const candidates = parts.filter((part) => {
             if (ranges.has(`${part.kind}:${part.key}`)) {
               return false;
@@ -184,7 +184,7 @@ function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
           });
           const successor = candidates.length === 1 ? candidates[0] : undefined;
           if (successor) {
-            range.promotedMessageKey = singleAssistant(successor)?.messages[0]?.key;
+            prior.promotedMessageKey = singleAssistant(successor)?.messages[0]?.key;
             ranges.delete(key);
             ranges.set(`${successor.kind}:${successor.key}`, range);
             continue;
@@ -207,10 +207,9 @@ function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
       const input = { part: value, options, resume };
       const existing = ranges.get(key);
       if (existing) {
-        existing.part = value;
         if (!transcriptArraysEqual(existing.dependencies, dependencies)) {
           existing.dependencies = dependencies;
-          existing.write({ ...input, promotedMessageKey: existing.promotedMessageKey });
+          existing.write({ ...input, bubble: existing.bubble });
         }
         insertionPoint = existing.end.nextSibling;
         return existing;
@@ -221,9 +220,14 @@ function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
       parent.insertBefore(end, insertionPoint);
       const range = runWithOwner(owner, () =>
         createRoot((dispose): PartRange => {
-          const [readInput, write] = createSignal<PartInput>(input, { ownedWrite: true });
+          const bubble: StreamBubble | undefined =
+            value.kind === "stream" ? { key: value.key, text: value.text } : undefined;
+          const [readInput, write] = createSignal<PartInput>(
+            { ...input, bubble },
+            { ownedWrite: true },
+          );
           insert(parent, render(readInput), end);
-          return { part: value, dependencies, start, end, write, dispose };
+          return { bubble, dependencies, start, end, write, dispose };
         }),
       );
       ranges.set(key, range);
@@ -504,14 +508,22 @@ function RunFrame(props: FrameProps & { continues?: boolean }) {
         });
         const message = createMemo(() => {
           const value = part();
+          const bubble = input().bubble;
           if (value.kind !== "stream") {
-            const key = input().promotedMessageKey;
+            const key = bubble?.promotedMessageKey;
             const group = key && singleAssistant(value);
             return group && group.messages[0]?.key === key
-              ? { group, options: groupOptions(group), prepared: undefined }
+              ? {
+                  group,
+                  options: { ...groupOptions(group), markdownKey: bubble?.key },
+                  prepared: undefined,
+                }
               : undefined;
           }
           const { part: stream, source, actions } = prepareStreamMessage(value, streamOptions);
+          if (bubble) {
+            bubble.text = stream.text;
+          }
           const item = { key: stream.key, message: source.message, hasVisibleContent: true };
           const group: MessageGroupData = {
             kind: "group",
@@ -524,7 +536,11 @@ function RunFrame(props: FrameProps & { continues?: boolean }) {
           };
           return {
             group,
-            options: { ...streamOptions, showReasoning: Boolean(stream.thinking) },
+            options: {
+              ...streamOptions,
+              markdownKey: bubble?.key,
+              showReasoning: Boolean(stream.thinking),
+            },
             prepared: { item, source, actions, ownsActions: true },
           };
         });

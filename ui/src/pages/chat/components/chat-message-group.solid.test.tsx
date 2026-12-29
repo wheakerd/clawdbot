@@ -356,7 +356,10 @@ it("keeps frame stream options narrow and live through replacement and first-bub
   const openFirst = vi.fn();
   const openLatest = vi.fn();
   let unrelatedReads = 0;
+  const [tail, setTail] = createSignal("");
   const initialOptions: StreamGroupOptions = {
+    resolveLiveStream: (part) =>
+      part.key === "answer-stream" ? { ...part, text: part.text + tail() } : part,
     startupLabel: "Starting the first command",
     runningSubagents: 1,
     onOpenSubagents: openFirst,
@@ -451,10 +454,13 @@ it("keeps frame stream options narrow and live through replacement and first-bub
       .querySelector('.chat-bubble[data-message-id="first-stream"]')
       ?.classList.contains("chat-bubble--first"),
   ).toBe(true);
+  setTail(" Now complete.");
+  flush();
+  const fullText = "The live answer. Now complete.";
   const paragraph = answerBubble!.querySelector("p");
-  expect(paragraph?.textContent).toBe(answer.text);
+  expect(paragraph?.textContent).toBe(fullText);
   const saved = createMessageGroup(
-    { role: "assistant", content: answer.text, timestamp: 3 },
+    { role: "assistant", content: fullText, timestamp: 3 },
     "assistant",
   );
   setFrame({

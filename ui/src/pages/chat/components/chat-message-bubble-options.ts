@@ -81,6 +81,7 @@ export type MessageRenderOptions = {
 };
 
 export type GroupedMessageOptions = MessageRenderOptions & {
+  markdownKey?: string;
   isStreaming: boolean;
   isForwarded?: boolean;
   forwardedDescription?: { text: string; disclosureId: string };
