@@ -177,32 +177,48 @@ function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
   }) => {
     const slots = parts.flatMap(frameSlots);
     const nextParts = new Map(slots.map(({ key, part }) => [key, part]));
-    const additions = slots.filter(({ key }) => !ranges.has(key));
+    const retiring = new Map<string, string | null>();
+    const continuing = new Map<string, string | null>();
     for (const [key, range] of ranges) {
+      const text = range.bubble?.text.trim();
+      if (!text || !key.startsWith("stream:")) {
+        continue;
+      }
       const next = nextParts.get(key);
-      const prior = range.bubble;
-      const continuing = next?.kind === "stream" && next.isStreaming;
-      if (prior && key.startsWith("stream:") && (!next || continuing) && prior.text.trim()) {
-        const candidates = additions.filter(({ key: nextKey, part, messageIndex }) => {
-          if (ranges.has(nextKey)) {
-            return false;
-          }
-          const text =
-            part.kind === "stream" && !part.isStreaming
-              ? part.text
-              : part.kind === "group" && messageIndex !== undefined
-                ? extractText(part.messages[messageIndex]?.message)
-                : undefined;
-          return text?.trim() === prior.text.trim();
-        });
-        const successor = candidates.length === 1 ? candidates[0] : undefined;
-        if (successor) {
-          ranges.delete(key);
-          ranges.set(successor.key, range);
+      if (next && (next.kind !== "stream" || !next.isStreaming || next.text.trim() === text)) {
+        continue;
+      }
+      const sources = next ? continuing : retiring;
+      sources.set(text, sources.has(text) ? null : key);
+    }
+    if (retiring.size || continuing.size) {
+      const transfers = new Map<string, string | null>();
+      for (const { key, part, messageIndex } of slots) {
+        if (ranges.has(key)) {
           continue;
         }
+        const text =
+          part.kind === "stream" && !part.isStreaming
+            ? part.text.trim()
+            : part.kind === "group" && messageIndex !== undefined
+              ? extractText(part.messages[messageIndex]?.message)?.trim()
+              : undefined;
+        if (text) {
+          const from = retiring.has(text) ? retiring.get(text) : continuing.get(text);
+          if (from) {
+            transfers.set(from, transfers.has(from) ? null : key);
+          }
+        }
       }
-      if (!next) {
+      for (const [from, to] of transfers) {
+        if (to) {
+          ranges.set(to, ranges.get(from)!);
+          ranges.delete(from);
+        }
+      }
+    }
+    for (const [key, range] of ranges) {
+      if (!nextParts.has(key)) {
         retire(range);
         ranges.delete(key);
       }

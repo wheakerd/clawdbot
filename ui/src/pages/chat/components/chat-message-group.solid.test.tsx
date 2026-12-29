@@ -492,6 +492,31 @@ it("keeps frame stream options narrow and live through replacement and first-bub
   expect(messages[2]).toBe(nextBubble);
   expect(answerBubble?.getAttribute("data-message-id")).toBe(saved.messages[0]!.key);
   expect(answerBubble?.querySelector("p")).toBe(paragraph);
+
+  const repeated = { ...next, text: "Checking." };
+  const prefix = { ...repeated, key: "prefix", isStreaming: false };
+  const grouped = { ...group, messages: [...group.messages, ...saved.messages] };
+  setFrame({
+    ...initialFrame,
+    parts: [grouped, { kind: "stream-run", key: "streams", parts: [prefix, repeated, reading] }],
+  });
+  flush();
+  const prefixBubble = view.container.querySelector('[data-message-id="prefix"]');
+  const entry = {
+    key: "saved-prefix",
+    message: { role: "assistant", content: repeated.text },
+    hasVisibleContent: true,
+  };
+  setFrame({
+    ...initialFrame,
+    parts: [
+      { ...grouped, messages: [...grouped.messages, entry] },
+      { kind: "stream-run", key: "streams", parts: [repeated, reading] },
+    ],
+  });
+  flush();
+  expect(view.container.querySelector('[data-message-id="answer-stream"]')).toBe(nextBubble);
+  expect(view.container.querySelector('[data-message-id="saved-prefix"]')).toBe(prefixBubble);
 });
 
 it("paints every right-side user turn with the viewer accent and only peers with identity hues", () => {
