@@ -137,59 +137,72 @@ export function applySessionMessagePayload(
   if (isAssistant && projection.messages.includes(message)) {
     prunePersistedAssistantStreamSegments(state, message);
     const messageSeq = incoming.sequence;
-    let committedPreamble = false;
-    if (
-      assistantOwnerRunId &&
-      state.chatStream &&
-      sourceRecord.stopReason === "toolUse" &&
-      messageSeq !== null
-    ) {
+    let preserveTail = false;
+    if (assistantOwnerRunId && sourceRecord.stopReason === "toolUse" && messageSeq !== null) {
       const saved = extractText(message);
-      const tail = trimAccumulatedStreamPrefix(
-        state.chatStream,
-        accumulatedStreamText(state.chatStreamSegments.filter((part) => part.persisted)),
-      );
       const refs = extractToolMessageRefs(message);
-      const calls = refs.flatMap(({ id }) => {
-        const call = state.toolStreamById.get(buildToolStreamIdentity(assistantOwnerRunId, id));
-        return call ? [call] : [];
-      });
-      if (refs.length > 0 && calls.length === 0 && saved === tail) {
-        committedPreamble =
-          state.chatRunId === assistantOwnerRunId &&
-          projection.messages.at(-1) === message &&
-          !readAssistantStreamSegmentIdentity(message) &&
-          !previousMessages.some(
-            (entry) => (readSessionMessageSequence(entry) ?? -1) >= messageSeq,
-          );
-      } else if (saved === tail || saved === state.chatStream) {
-        const sequence = getChatRunProjection(state, assistantOwnerRunId)?.seq;
-        committedPreamble = calls.some((call) => {
-          if (call.widgetLeadingTextSeq !== undefined && call.widgetLeadingTextSeq !== sequence) {
-            return false;
+      const segments = state.chatStreamSegments;
+      const index = segments.findIndex(
+        (part) =>
+          !part.itemId &&
+          part.runId === assistantOwnerRunId &&
+          refs.some(({ id }) => part.toolCallId === id),
+      );
+      const bound = segments[index];
+      const snapshot = bound?.text ?? state.chatStream;
+      const prefix = accumulatedStreamText(bound ? segments.slice(0, index) : segments);
+      if (saved && snapshot && saved === trimAccumulatedStreamPrefix(snapshot, prefix)) {
+        if (bound) {
+          state.chatStreamSegments = segments.with(index, { ...bound, persisted: true });
+          const call =
+            bound.toolCallId &&
+            state.toolStreamById.get(
+              buildToolStreamIdentity(assistantOwnerRunId, bound.toolCallId),
+            );
+          preserveTail =
+            bound.persisted === true ||
+            state.chatStream !== snapshot ||
+            Boolean(
+              call &&
+              call.widgetLeadingTextSeq !== undefined &&
+              call.widgetLeadingTextSeq !== getChatRunProjection(state, assistantOwnerRunId)?.seq,
+            );
+          if (!preserveTail) {
+            state.chatStream = null;
+            state.chatStreamStartedAt = null;
           }
-          const bound = state.chatStreamSegments.findIndex(
-            (part) =>
-              !part.itemId &&
-              part.runId === assistantOwnerRunId &&
-              part.toolCallId === call.toolCallId &&
-              part.text === state.chatStream,
-          );
-          if (bound >= 0) {
-            state.chatStreamSegments = state.chatStreamSegments.toSpliced(bound, 1);
+        } else {
+          const calls = refs.flatMap(({ id }) => {
+            const call = state.toolStreamById.get(buildToolStreamIdentity(assistantOwnerRunId, id));
+            return call ? [call] : [];
+          });
+          const sequence = getChatRunProjection(state, assistantOwnerRunId)?.seq;
+          const committed = calls.length
+            ? calls.some(
+                (call) =>
+                  !call.resultReceived &&
+                  (call.widgetLeadingTextSeq === undefined ||
+                    call.widgetLeadingTextSeq === sequence),
+              )
+            : refs.length > 0 &&
+              state.chatRunId === assistantOwnerRunId &&
+              projection.messages.at(-1) === message &&
+              !readAssistantStreamSegmentIdentity(message) &&
+              !previousMessages.some(
+                (entry) => (readSessionMessageSequence(entry) ?? -1) >= messageSeq,
+              );
+          if (committed) {
+            retainPersistedStreamPrefix(state);
           }
-          return bound >= 0 || !call.resultReceived;
-        });
+        }
       }
-    }
-    if (committedPreamble) {
-      retainPersistedStreamPrefix(state);
     }
     if (
       assistantOwnerRunId &&
       (runActive === false ||
-        ((normalizeSessionProjectionRunId(event.runId) === assistantOwnerRunId ||
-          incoming.idempotencyKey === `cli-assistant:${assistantOwnerRunId}`) &&
+        (!preserveTail &&
+          (normalizeSessionProjectionRunId(event.runId) === assistantOwnerRunId ||
+            incoming.idempotencyKey === `cli-assistant:${assistantOwnerRunId}`) &&
           !readAssistantStreamSegmentIdentity(message)))
     ) {
       state.chatStream = null;

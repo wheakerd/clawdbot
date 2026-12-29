@@ -171,31 +171,44 @@ it("orders completed native text before each root call without rolling over the 
   expect(order()).toEqual(["Amber.", "amber", "Cobalt.", "cobalt", "Amber. New result."]);
 });
 
-it("keeps saved commentary out of cumulative snapshots when persistence precedes tool start", () => {
-  const h = commentaryHarness();
-  let cumulative = "";
-  for (const text of ["Amber.", "Cobalt."]) {
-    cumulative = cumulative ? `${cumulative}\n\n${text}` : text;
-    h.stream(undefined, cumulative);
-    h.expectParts([text, undefined]);
-    h.save(text, {
-      role: "assistant",
-      stopReason: "toolUse",
-      content: [
-        ...assistant(text).content,
-        { type: "toolCall", id: text, name: "read", arguments: {} },
-      ],
-    });
-    h.agent("tool", {
-      name: "read",
-      phase: "start",
-      toolCallId: text,
-      textLengthBeforeTool: cumulative.length,
-    });
-    h.expectParts();
-  }
-  expect(h.host.chatMessages.map(extractText)).toEqual(["Amber.", "Cobalt."]);
-});
+it.each(["before tool start", "after the next delta"])(
+  "keeps saved commentary out of cumulative snapshots when saved %s",
+  (order) => {
+    const h = commentaryHarness();
+    const save = (text: string) =>
+      h.save(text, {
+        role: "assistant",
+        stopReason: "toolUse",
+        content: [
+          ...assistant(text).content,
+          { type: "toolCall", id: text, name: "read", arguments: {} },
+        ],
+      });
+    let cumulative = "";
+    h.stream(undefined, "Amber.");
+    for (const [text, next] of [
+      ["Amber.", "Cobalt."],
+      ["Cobalt.", "Done."],
+    ] as const) {
+      cumulative = cumulative ? `${cumulative}\n\n${text}` : text;
+      if (order === "before tool start") {
+        save(text);
+      }
+      h.agent("tool", {
+        name: "read",
+        phase: "start",
+        toolCallId: text,
+        textLengthBeforeTool: cumulative.length,
+      });
+      h.stream(undefined, `${cumulative}\n\n${next}`);
+      if (order === "after the next delta") {
+        save(text);
+      }
+      h.expectParts([next, undefined]);
+    }
+    expect(h.host.chatMessages.map(extractText)).toEqual(["Amber.", "Cobalt."]);
+  },
+);
 
 it("does not let stale item identity prune a newer unscoped append", () => {
   const h = commentaryHarness();
