@@ -78,11 +78,12 @@ type PartResume = {
   source: ProjectedContinuationSource;
   receipt?: { key: string; elapsed: number };
 };
-type StreamBubble = { key: string; text: string; promotedMessageKey?: string };
+type StreamBubble = { key: string; text: string };
 type PartInput = {
   part: BodyPart;
   options: AgentRunFrameOptions;
   resume?: PartResume;
+  messageIndex?: number;
   bubble?: StreamBubble;
 };
 type PartRange = {
@@ -120,15 +121,22 @@ function FrameBody(props: FrameBodyProps & { completedFragment: boolean }): JSX.
   );
 }
 
-function singleAssistant(part: BodyPart) {
-  return part.kind === "group" &&
+type FrameSlot = { key: string; part: BodyPart; messageIndex?: number };
+
+function frameSlots(part: BodyPart): FrameSlot[] {
+  if (
+    part.kind === "group" &&
     part.role === "assistant" &&
-    part.messages.length === 1 &&
-    part.messages[0]?.hasVisibleContent &&
     !part.recipientSession &&
     !hasForwardedSource(part)
-    ? part
-    : undefined;
+  ) {
+    return part.messages.map((message, messageIndex) => ({
+      key: `message:${message.key}`,
+      part,
+      messageIndex,
+    }));
+  }
+  return [{ key: `${part.kind}:${part.key}`, part }];
 }
 
 function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
@@ -167,26 +175,28 @@ function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
     resumes: ReadonlyMap<string, PartResume>;
     render: typeof props.children;
   }) => {
-    const keys = new Set(parts.map((part) => `${part.kind}:${part.key}`));
+    const slots = parts.flatMap(frameSlots);
+    const keys = new Set(slots.map((slot) => slot.key));
     for (const [key, range] of ranges) {
       if (!keys.has(key)) {
         const prior = range.bubble;
-        if (prior && !prior.promotedMessageKey && prior.text.trim()) {
-          const candidates = parts.filter((part) => {
-            if (ranges.has(`${part.kind}:${part.key}`)) {
+        if (prior && key.startsWith("stream:") && prior.text.trim()) {
+          const candidates = slots.filter(({ key: nextKey, part, messageIndex }) => {
+            if (ranges.has(nextKey)) {
               return false;
             }
             const text =
               part.kind === "stream" && !part.isStreaming
                 ? part.text
-                : extractText(singleAssistant(part)?.messages[0]?.message);
+                : part.kind === "group" && messageIndex !== undefined
+                  ? extractText(part.messages[messageIndex]?.message)
+                  : undefined;
             return text?.trim() === prior.text.trim();
           });
           const successor = candidates.length === 1 ? candidates[0] : undefined;
           if (successor) {
-            prior.promotedMessageKey = singleAssistant(successor)?.messages[0]?.key;
             ranges.delete(key);
-            ranges.set(`${successor.kind}:${successor.key}`, range);
+            ranges.set(successor.key, range);
             continue;
           }
         }
@@ -195,16 +205,23 @@ function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
       }
     }
     let insertionPoint = parent.firstChild;
-    const ordered = parts.map((value) => {
-      const key = `${value.kind}:${value.key}`;
-      const resume = resumes.get(key);
+    const ordered = slots.map(({ key, part: value, messageIndex }) => {
+      const resume = messageIndex ? undefined : resumes.get(`${value.kind}:${value.key}`);
+      const item =
+        value.kind === "group" && messageIndex !== undefined
+          ? value.messages[messageIndex]
+          : undefined;
       const dependencies = [
-        ...options.partDependencies(value),
+        ...options.partDependencies(
+          value.kind === "group" && item ? { ...value, messages: [item] } : value,
+        ),
+        messageIndex,
+        value.kind === "group" && value.isStreaming && value.messages.at(-1) === item,
         resume?.source,
         resume?.elapsed,
         resume?.receipt?.key,
       ];
-      const input = { part: value, options, resume };
+      const input = { part: value, options, resume, messageIndex };
       const existing = ranges.get(key);
       if (existing) {
         if (!transcriptArraysEqual(existing.dependencies, dependencies)) {
@@ -510,12 +527,13 @@ function RunFrame(props: FrameProps & { continues?: boolean }) {
           const value = part();
           const bubble = input().bubble;
           if (value.kind !== "stream") {
-            const key = bubble?.promotedMessageKey;
-            const group = key && singleAssistant(value);
-            return group && group.messages[0]?.key === key
+            const index = input().messageIndex;
+            return value.kind === "group" && index !== undefined
               ? {
-                  group,
-                  options: { ...groupOptions(group), markdownKey: bubble?.key },
+                  group: value,
+                  item: value.messages[index]!,
+                  index,
+                  options: { ...groupOptions(value), markdownKey: bubble?.key },
                   prepared: undefined,
                 }
               : undefined;
@@ -536,6 +554,8 @@ function RunFrame(props: FrameProps & { continues?: boolean }) {
           };
           return {
             group,
+            item,
+            index: 0,
             options: {
               ...streamOptions,
               markdownKey: bubble?.key,
@@ -574,14 +594,13 @@ function RunFrame(props: FrameProps & { continues?: boolean }) {
                 {(current) => (
                   <PreparedMessage
                     group={current().group}
-                    item={current().group.messages[0]!}
-                    index={0}
+                    item={current().item}
+                    index={current().index}
                     options={current().options}
                     prepared={current().prepared}
                     completionDelay={input().resume?.receipt?.elapsed}
                     bubbleReactions={
-                      !current().prepared &&
-                      footerReactionMessageKey() !== current().group.messages[0]!.key
+                      !current().prepared && footerReactionMessageKey() !== current().item.key
                     }
                   />
                 )}

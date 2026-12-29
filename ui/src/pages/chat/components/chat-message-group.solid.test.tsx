@@ -454,6 +454,9 @@ it("keeps frame stream options narrow and live through replacement and first-bub
       .querySelector('.chat-bubble[data-message-id="first-stream"]')
       ?.classList.contains("chat-bubble--first"),
   ).toBe(true);
+  setFrame({ ...initialFrame, parts: [group, ...withStreams("").parts] });
+  flush();
+  const earlier = view.container.querySelector(".chat-bubble[data-message-id]");
   setTail(" Now complete.");
   flush();
   const fullText = "The live answer. Now complete.";
@@ -465,12 +468,16 @@ it("keeps frame stream options narrow and live through replacement and first-bub
   );
   setFrame({
     ...initialFrame,
-    parts: [saved, { kind: "stream-run", key: "streams", parts: [reading] }],
+    parts: [
+      { ...group, messages: [...group.messages, ...saved.messages] },
+      { kind: "stream-run", key: "streams", parts: [reading] },
+    ],
   });
   flush();
   const messages = view.container.querySelectorAll(".chat-bubble[data-message-id]");
-  expect(messages).toHaveLength(1);
-  expect(messages[0]).toBe(answerBubble);
+  expect(messages).toHaveLength(2);
+  expect(messages[0]).toBe(earlier);
+  expect(messages[1]).toBe(answerBubble);
   expect(answerBubble?.getAttribute("data-message-id")).toBe(saved.messages[0]!.key);
   expect(answerBubble?.querySelector("p")).toBe(paragraph);
 });

@@ -171,6 +171,32 @@ it("orders completed native text before each root call without rolling over the 
   expect(order()).toEqual(["Amber.", "amber", "Cobalt.", "cobalt", "Amber. New result."]);
 });
 
+it("keeps saved commentary out of cumulative snapshots when persistence precedes tool start", () => {
+  const h = commentaryHarness();
+  let cumulative = "";
+  for (const text of ["Amber.", "Cobalt."]) {
+    cumulative = cumulative ? `${cumulative}\n\n${text}` : text;
+    h.stream(undefined, cumulative);
+    h.expectParts([text, undefined]);
+    h.save(text, {
+      role: "assistant",
+      stopReason: "toolUse",
+      content: [
+        ...assistant(text).content,
+        { type: "toolCall", id: text, name: "read", arguments: {} },
+      ],
+    });
+    h.agent("tool", {
+      name: "read",
+      phase: "start",
+      toolCallId: text,
+      textLengthBeforeTool: cumulative.length,
+    });
+    h.expectParts();
+  }
+  expect(h.host.chatMessages.map(extractText)).toEqual(["Amber.", "Cobalt."]);
+});
+
 it("does not let stale item identity prune a newer unscoped append", () => {
   const h = commentaryHarness();
   h.stream("commentary-1", COMMENTARY);

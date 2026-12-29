@@ -6,10 +6,12 @@ import {
 } from "@openclaw/gateway-client/browser";
 import { asNonArrayRecord } from "@openclaw/normalization-core/record-coerce";
 import { readPluginNoticeView } from "../../../../src/shared/plugin-notice.js";
+import { accumulatedStreamText, trimAccumulatedStreamPrefix } from "../../lib/chat/chat-types.ts";
 import { extractText } from "../../lib/chat/message-extract.ts";
 import { normalizeRoleForGrouping } from "../../lib/chat/message-normalizer.ts";
 import { resolveChatAgentId } from "./chat-agent-id.ts";
 import { hasNestedAutomationCreationCall } from "./chat-automation-projection-loader.ts";
+import { retainPersistedStreamPrefix } from "./chat-history-live-stream.ts";
 import type { ChatState } from "./chat-state-contract.ts";
 import {
   getChatRunProjection,
@@ -140,15 +142,19 @@ export function applySessionMessagePayload(
       assistantOwnerRunId &&
       state.chatStream &&
       sourceRecord.stopReason === "toolUse" &&
-      messageSeq !== null &&
-      extractText(message) === state.chatStream
+      messageSeq !== null
     ) {
+      const saved = extractText(message);
+      const tail = trimAccumulatedStreamPrefix(
+        state.chatStream,
+        accumulatedStreamText(state.chatStreamSegments.filter((part) => part.persisted)),
+      );
       const refs = extractToolMessageRefs(message);
       const calls = refs.flatMap(({ id }) => {
         const call = state.toolStreamById.get(buildToolStreamIdentity(assistantOwnerRunId, id));
         return call ? [call] : [];
       });
-      if (refs.length > 0 && calls.length === 0) {
+      if (refs.length > 0 && calls.length === 0 && saved === tail) {
         committedPreamble =
           state.chatRunId === assistantOwnerRunId &&
           projection.messages.at(-1) === message &&
@@ -156,7 +162,7 @@ export function applySessionMessagePayload(
           !previousMessages.some(
             (entry) => (readSessionMessageSequence(entry) ?? -1) >= messageSeq,
           );
-      } else {
+      } else if (saved === tail || saved === state.chatStream) {
         const sequence = getChatRunProjection(state, assistantOwnerRunId)?.seq;
         committedPreamble = calls.some((call) => {
           if (call.widgetLeadingTextSeq !== undefined && call.widgetLeadingTextSeq !== sequence) {
@@ -176,10 +182,12 @@ export function applySessionMessagePayload(
         });
       }
     }
+    if (committedPreamble) {
+      retainPersistedStreamPrefix(state);
+    }
     if (
       assistantOwnerRunId &&
       (runActive === false ||
-        committedPreamble ||
         ((normalizeSessionProjectionRunId(event.runId) === assistantOwnerRunId ||
           incoming.idempotencyKey === `cli-assistant:${assistantOwnerRunId}`) &&
           !readAssistantStreamSegmentIdentity(message)))
