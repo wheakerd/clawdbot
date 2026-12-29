@@ -176,30 +176,33 @@ function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
     render: typeof props.children;
   }) => {
     const slots = parts.flatMap(frameSlots);
-    const keys = new Set(slots.map((slot) => slot.key));
+    const nextParts = new Map(slots.map(({ key, part }) => [key, part]));
+    const additions = slots.filter(({ key }) => !ranges.has(key));
     for (const [key, range] of ranges) {
-      if (!keys.has(key)) {
-        const prior = range.bubble;
-        if (prior && key.startsWith("stream:") && prior.text.trim()) {
-          const candidates = slots.filter(({ key: nextKey, part, messageIndex }) => {
-            if (ranges.has(nextKey)) {
-              return false;
-            }
-            const text =
-              part.kind === "stream" && !part.isStreaming
-                ? part.text
-                : part.kind === "group" && messageIndex !== undefined
-                  ? extractText(part.messages[messageIndex]?.message)
-                  : undefined;
-            return text?.trim() === prior.text.trim();
-          });
-          const successor = candidates.length === 1 ? candidates[0] : undefined;
-          if (successor) {
-            ranges.delete(key);
-            ranges.set(successor.key, range);
-            continue;
+      const next = nextParts.get(key);
+      const prior = range.bubble;
+      const continuing = next?.kind === "stream" && next.isStreaming;
+      if (prior && key.startsWith("stream:") && (!next || continuing) && prior.text.trim()) {
+        const candidates = additions.filter(({ key: nextKey, part, messageIndex }) => {
+          if (ranges.has(nextKey)) {
+            return false;
           }
+          const text =
+            part.kind === "stream" && !part.isStreaming
+              ? part.text
+              : part.kind === "group" && messageIndex !== undefined
+                ? extractText(part.messages[messageIndex]?.message)
+                : undefined;
+          return text?.trim() === prior.text.trim();
+        });
+        const successor = candidates.length === 1 ? candidates[0] : undefined;
+        if (successor) {
+          ranges.delete(key);
+          ranges.set(successor.key, range);
+          continue;
         }
+      }
+      if (!next) {
         retire(range);
         ranges.delete(key);
       }

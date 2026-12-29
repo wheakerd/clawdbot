@@ -359,7 +359,7 @@ it("keeps frame stream options narrow and live through replacement and first-bub
   const [tail, setTail] = createSignal("");
   const initialOptions: StreamGroupOptions = {
     resolveLiveStream: (part) =>
-      part.key === "answer-stream" ? { ...part, text: part.text + tail() } : part,
+      part.text === "The live answer." ? { ...part, text: part.text + tail() } : part,
     startupLabel: "Starting the first command",
     runningSubagents: 1,
     onOpenSubagents: openFirst,
@@ -462,6 +462,17 @@ it("keeps frame stream options narrow and live through replacement and first-bub
   const fullText = "The live answer. Now complete.";
   const paragraph = answerBubble!.querySelector("p");
   expect(paragraph?.textContent).toBe(fullText);
+  const completed = { ...answer, key: "completed", text: fullText, isStreaming: false };
+  const next = { ...answer, text: "The next step." };
+  setFrame({
+    ...initialFrame,
+    parts: [group, { kind: "stream-run", key: "streams", parts: [completed, next, reading] }],
+  });
+  flush();
+  expect(view.container.querySelector('[data-message-id="completed"]')).toBe(answerBubble);
+  expect(answerBubble?.querySelector("p")).toBe(paragraph);
+  const nextBubble = view.container.querySelector('[data-message-id="answer-stream"]');
+  expect(nextBubble?.textContent).toContain(next.text);
   const saved = createMessageGroup(
     { role: "assistant", content: fullText, timestamp: 3 },
     "assistant",
@@ -470,14 +481,15 @@ it("keeps frame stream options narrow and live through replacement and first-bub
     ...initialFrame,
     parts: [
       { ...group, messages: [...group.messages, ...saved.messages] },
-      { kind: "stream-run", key: "streams", parts: [reading] },
+      { kind: "stream-run", key: "streams", parts: [next, reading] },
     ],
   });
   flush();
   const messages = view.container.querySelectorAll(".chat-bubble[data-message-id]");
-  expect(messages).toHaveLength(2);
+  expect(messages).toHaveLength(3);
   expect(messages[0]).toBe(earlier);
   expect(messages[1]).toBe(answerBubble);
+  expect(messages[2]).toBe(nextBubble);
   expect(answerBubble?.getAttribute("data-message-id")).toBe(saved.messages[0]!.key);
   expect(answerBubble?.querySelector("p")).toBe(paragraph);
 });
