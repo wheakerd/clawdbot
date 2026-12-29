@@ -18,6 +18,7 @@ import {
 } from "solid-js";
 import { messageSubagentCompletions } from "../../../../../src/shared/subagent-completion.js";
 import type { MessageGroup as MessageGroupData } from "../../../lib/chat/chat-types.ts";
+import { extractText } from "../../../lib/chat/message-extract.ts";
 import { extractChatSourcePreviews } from "../../../lib/chat/source-previews.ts";
 import { t } from "../../../lib/reactive/i18n.ts";
 import {
@@ -28,6 +29,7 @@ import {
 import { readHandoffDisplay } from "../chat-sessions-yield.ts";
 import { rawMessageTimestamp } from "../chat-thread-items.ts";
 import {
+  hasForwardedSource,
   readProjectedContinuation,
   type ProjectedContinuationSource,
 } from "../chat-turn-boundary.ts";
@@ -39,9 +41,11 @@ import {
   ActivityGroup,
   MessageGroup,
   MessageGroupContent,
+  PreparedMessage,
   type NativeMessageGroupOptions,
 } from "./chat-message-group-view.tsx";
 import {
+  prepareStreamMessage,
   StreamGroup,
   StreamPartView,
   type StreamGroupOptions,
@@ -74,8 +78,15 @@ type PartResume = {
   source: ProjectedContinuationSource;
   receipt?: { key: string; elapsed: number };
 };
-type PartInput = { part: BodyPart; options: AgentRunFrameOptions; resume?: PartResume };
+type PartInput = {
+  part: BodyPart;
+  options: AgentRunFrameOptions;
+  resume?: PartResume;
+  promotedMessageKey?: string;
+};
 type PartRange = {
+  part: BodyPart;
+  promotedMessageKey?: string;
   dependencies: readonly unknown[];
   start: Comment;
   end: Comment;
@@ -107,6 +118,17 @@ function FrameBody(props: FrameBodyProps & { completedFragment: boolean }): JSX.
       </For>
     </Show>
   );
+}
+
+function singleAssistant(part: BodyPart) {
+  return part.kind === "group" &&
+    part.role === "assistant" &&
+    part.messages.length === 1 &&
+    part.messages[0]?.hasVisibleContent &&
+    !part.recipientSession &&
+    !hasForwardedSource(part)
+    ? part
+    : undefined;
 }
 
 function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
@@ -148,6 +170,26 @@ function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
     const keys = new Set(parts.map((part) => `${part.kind}:${part.key}`));
     for (const [key, range] of ranges) {
       if (!keys.has(key)) {
+        const prior = range.part;
+        if (prior.kind === "stream" && prior.text.trim()) {
+          const candidates = parts.filter((part) => {
+            if (ranges.has(`${part.kind}:${part.key}`)) {
+              return false;
+            }
+            const text =
+              part.kind === "stream" && !part.isStreaming
+                ? part.text
+                : extractText(singleAssistant(part)?.messages[0]?.message);
+            return text?.trim() === prior.text.trim();
+          });
+          const successor = candidates.length === 1 ? candidates[0] : undefined;
+          if (successor) {
+            range.promotedMessageKey = singleAssistant(successor)?.messages[0]?.key;
+            ranges.delete(key);
+            ranges.set(`${successor.kind}:${successor.key}`, range);
+            continue;
+          }
+        }
         retire(range);
         ranges.delete(key);
       }
@@ -165,9 +207,10 @@ function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
       const input = { part: value, options, resume };
       const existing = ranges.get(key);
       if (existing) {
+        existing.part = value;
         if (!transcriptArraysEqual(existing.dependencies, dependencies)) {
           existing.dependencies = dependencies;
-          existing.write(input);
+          existing.write({ ...input, promotedMessageKey: existing.promotedMessageKey });
         }
         insertionPoint = existing.end.nextSibling;
         return existing;
@@ -180,7 +223,7 @@ function RetainedFrameBody(props: FrameBodyProps): JSX.Element {
         createRoot((dispose): PartRange => {
           const [readInput, write] = createSignal<PartInput>(input, { ownedWrite: true });
           insert(parent, render(readInput), end);
-          return { dependencies, start, end, write, dispose };
+          return { part: value, dependencies, start, end, write, dispose };
         }),
       );
       ranges.set(key, range);
@@ -459,11 +502,35 @@ function RunFrame(props: FrameProps & { continues?: boolean }) {
           ...options().renderGroupOptions(group),
           firstBubbleKey: firstBubbleKey(),
         });
+        const message = createMemo(() => {
+          const value = part();
+          if (value.kind !== "stream") {
+            const key = input().promotedMessageKey;
+            const group = key && singleAssistant(value);
+            return group && group.messages[0]?.key === key
+              ? { group, options: groupOptions(group), prepared: undefined }
+              : undefined;
+          }
+          const { part: stream, source, actions } = prepareStreamMessage(value, streamOptions);
+          const item = { key: stream.key, message: source.message, hasVisibleContent: true };
+          const group: MessageGroupData = {
+            kind: "group",
+            role: "assistant",
+            key: stream.key,
+            messages: [item],
+            timestamp: stream.startedAt,
+            isStreaming: stream.isStreaming,
+            visibleContent: "text",
+          };
+          return {
+            group,
+            options: { ...streamOptions, showReasoning: Boolean(stream.thinking) },
+            prepared: { item, source, actions, ownsActions: true },
+          };
+        });
         const streamPart = () => {
           const value = part();
-          return value.kind === "stream" ||
-            value.kind === "reading-indicator" ||
-            value.kind === "question"
+          return value.kind === "reading-indicator" || value.kind === "question"
             ? value
             : undefined;
         };
@@ -487,6 +554,22 @@ function RunFrame(props: FrameProps & { continues?: boolean }) {
               )}
             </Show>
             <Switch>
+              <Match when={message()}>
+                {(current) => (
+                  <PreparedMessage
+                    group={current().group}
+                    item={current().group.messages[0]!}
+                    index={0}
+                    options={current().options}
+                    prepared={current().prepared}
+                    completionDelay={input().resume?.receipt?.elapsed}
+                    bubbleReactions={
+                      !current().prepared &&
+                      footerReactionMessageKey() !== current().group.messages[0]!.key
+                    }
+                  />
+                )}
+              </Match>
               <Match when={streamPart()}>
                 {(stream) => (
                   <StreamPartView

@@ -122,6 +122,7 @@ export function applySessionMessagePayload(
       ...(producerRunId ? { runId: producerRunId } : {}),
     },
   };
+  const previousMessages = state.chatMessages;
   const projection = reduceChatSessionProjection(
     state,
     {
@@ -133,16 +134,24 @@ export function applySessionMessagePayload(
   );
   if (isAssistant && projection.messages.includes(message)) {
     prunePersistedAssistantStreamSegments(state, message);
+    const messageSeq = incoming.sequence;
     const committedPreamble =
       assistantOwnerRunId &&
       state.chatStream &&
       sourceRecord.stopReason === "toolUse" &&
-      incoming.sequence !== null &&
+      messageSeq !== null &&
       extractText(message) === state.chatStream &&
       extractToolMessageRefs(message).some(({ id }) => {
         const call = state.toolStreamById.get(buildToolStreamIdentity(assistantOwnerRunId, id));
         if (!call) {
-          return false;
+          return (
+            state.chatRunId === assistantOwnerRunId &&
+            projection.messages.at(-1) === message &&
+            !readAssistantStreamSegmentIdentity(message) &&
+            !previousMessages.some(
+              (entry) => (readSessionMessageSequence(entry) ?? -1) >= messageSeq,
+            )
+          );
         }
         const sequence = getChatRunProjection(state, assistantOwnerRunId)?.seq;
         if (call.widgetLeadingTextSeq !== undefined && call.widgetLeadingTextSeq !== sequence) {

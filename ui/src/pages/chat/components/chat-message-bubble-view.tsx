@@ -102,7 +102,27 @@ export function GroupedMessage(props: {
     prepareGroupedMessage(props.preparation, props.messageKey, props.options, props.onOpenSidebar),
   );
   const messageElements = useContext(TranscriptMessageElementsContext);
-  const initialMessageKey = untrack(() => props.messageKey);
+  const createEntryRef = () => {
+    let element: Element | undefined;
+    let key = untrack(() => props.messageKey);
+    let entry = messageElements?.forKey(key);
+    createEffect(
+      () => props.messageKey,
+      (next) => {
+        if (next !== key) {
+          entry?.(undefined);
+          key = next;
+          entry = messageElements?.forKey(next);
+          entry?.(element);
+        }
+      },
+    );
+    return elementRef((current) => {
+      element = current;
+      entry?.(current);
+      return () => entry?.(undefined);
+    });
+  };
   createEffect(
     () => [props.options.mediaOwner, props.messageKey, state().nextPairingQrExpiresAt] as const,
     ([owner, key, expiresAt]) => {
@@ -125,11 +145,7 @@ export function GroupedMessage(props: {
         fallback={
           <Show when={!state().empty}>
             {(_visible) => {
-              const entryRef = messageElements?.forKey(initialMessageKey);
-              const bindEntry = elementRef((element) => {
-                entryRef?.(element);
-                return () => entryRef?.(undefined);
-              });
+              const bindEntry = createEntryRef();
               return (
                 <>
                   <div
@@ -241,11 +257,7 @@ export function GroupedMessage(props: {
         }
       >
         {(conflict) => {
-          const entryRef = messageElements?.forKey(initialMessageKey);
-          const bindEntry = elementRef((element) => {
-            entryRef?.(element);
-            return () => entryRef?.(undefined);
-          });
+          const bindEntry = createEntryRef();
           return (
             <WorkspaceConflictTranscriptMessage
               conflict={conflict()}
@@ -261,6 +273,7 @@ export function GroupedMessage(props: {
 }
 
 function MessageText(props: ContentProps) {
+  const streamKey = untrack(() => (props.options.isStreaming ? props.messageKey : undefined));
   const OrderedMedia = (media: { item: PositionedMedia }) => (
     <Show
       when={media.item.type === "clawhub" ? media.item : undefined}
@@ -336,7 +349,7 @@ function MessageText(props: ContentProps) {
             props.state().imageRenderOptions.openInlineImage(index, item.src)
           }
           markdown={prepared().text ?? ""}
-          messageKey={props.messageKey}
+          messageKey={streamKey ?? props.messageKey}
           options={prepared().options}
           markdownOptions={props.state().markdownRenderOptions}
           media={prepared().media}

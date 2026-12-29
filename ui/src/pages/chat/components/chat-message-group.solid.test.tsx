@@ -451,6 +451,22 @@ it("keeps frame stream options narrow and live through replacement and first-bub
       .querySelector('.chat-bubble[data-message-id="first-stream"]')
       ?.classList.contains("chat-bubble--first"),
   ).toBe(true);
+  const paragraph = answerBubble!.querySelector("p");
+  expect(paragraph?.textContent).toBe(answer.text);
+  const saved = createMessageGroup(
+    { role: "assistant", content: answer.text, timestamp: 3 },
+    "assistant",
+  );
+  setFrame({
+    ...initialFrame,
+    parts: [saved, { kind: "stream-run", key: "streams", parts: [reading] }],
+  });
+  flush();
+  const messages = view.container.querySelectorAll(".chat-bubble[data-message-id]");
+  expect(messages).toHaveLength(1);
+  expect(messages[0]).toBe(answerBubble);
+  expect(answerBubble?.getAttribute("data-message-id")).toBe(saved.messages[0]!.key);
+  expect(answerBubble?.querySelector("p")).toBe(paragraph);
 });
 
 it("paints every right-side user turn with the viewer accent and only peers with identity hues", () => {
