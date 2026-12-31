@@ -124,7 +124,13 @@ describe("chat pane compact intent", () => {
 describe("chat pane Stop intent", () => {
   it("stops the session like /stop even with a local run and keeps the draft", async () => {
     const fixture = createStopFixture();
+    fixture.request.mockResolvedValueOnce({ status: "no-active-run", abortedRunId: null });
+    fixture.state.refreshCurrentChat = vi.fn(async () => {});
     fixture.callbacks().onAbort?.();
+    expect(fixture.state.chatStopIntent?.runId).toBe("original-run");
+    await handleAbortChat(fixture.state, { scope: "session", preserveDraft: true });
+    await vi.waitFor(() => expect(fixture.state.lastError).toContain("no active reply"));
+    expect(fixture.state.chatStopIntent).toBeUndefined();
     expect(fixture.request).toHaveBeenCalledExactlyOnceWith("sessions.abort", {
       key: fixture.session.key,
       userInitiated: true,

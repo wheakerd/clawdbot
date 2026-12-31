@@ -49,8 +49,25 @@ export { flushChatQueueForEvent, resumeStoredChatOutboxes } from "./chat-outbox-
 
 registerChatGoalsEnglish();
 
+function queueActionBlocked(host: ChatHost, manual: boolean, localSteer = false): boolean {
+  if (chatProviderReviewRow(host)?.providerReview) {
+    return true;
+  }
+  const history = getChatHistoryLoadState(host);
+  if (!isInitialChatHistoryUnavailable(host) && !(localSteer && history.phase === "failed")) {
+    return false;
+  }
+  if (manual) {
+    setChatError(
+      host,
+      history.phase === "failed" ? history.message : t("chat.queue.historyPending"),
+    );
+  }
+  return true;
+}
+
 export async function steerQueuedChatMessage(host: ChatHost, id: string): Promise<void> {
-  if (chatProviderReviewRow(host)?.providerReview || isInitialChatHistoryUnavailable(host)) {
+  if (queueActionBlocked(host, true, !id.startsWith("pending-input:"))) {
     return;
   }
   if (id.startsWith("pending-input:")) {
@@ -218,11 +235,7 @@ export function moveQueuedChatMessage(
 export async function retryQueuedChatMessage(host: ChatHost, id: string, intent: ChatRetryIntent) {
   const userInitiated = intent.source === "user";
   const canDispatch = userInitiated ? undefined : intent.canDispatch;
-  if (
-    chatProviderReviewRow(host)?.providerReview ||
-    isInitialChatHistoryUnavailable(host) ||
-    (canDispatch && !canDispatch())
-  ) {
+  if (queueActionBlocked(host, userInitiated) || (canDispatch && !canDispatch())) {
     return;
   }
   const item = host.chatQueue.find((entry) => entry.id === id);

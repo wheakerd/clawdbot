@@ -144,6 +144,7 @@ type ReconcileOptions = {
 };
 
 type ChatAbortRunState = ChatAbortTargetState & {
+  chatStopIntent?: ChatAbortIntent;
   client: GatewayBrowserClient | null;
   connected: boolean;
   lastError?: string | null;
@@ -318,6 +319,15 @@ function ownsChatAbortIntent(state: ChatAbortRunState, intent: ChatAbortIntent):
   );
 }
 
+export function isChatStopping(state: ChatAbortRunState): boolean {
+  const intent = state.chatStopIntent;
+  return Boolean(
+    intent &&
+    ownsChatAbortIntent(state, intent) &&
+    intent.sessionId === chatAbortTargetSession(state, intent)?.sessionId,
+  );
+}
+
 async function settleChatAbortResponse(
   state: ChatAbortRunState,
   intent: ChatAbortIntent,
@@ -344,6 +354,14 @@ async function settleChatAbortResponse(
     } else {
       if (result.refreshHistory && state.connected) {
         await state.refreshCurrentChat?.();
+        if (
+          !result.stopped &&
+          isChatStopping(state) &&
+          state.chatStopIntent === intent &&
+          (state.chatRunId || chatAbortTargetSession(state, intent)?.hasActiveRun)
+        ) {
+          setChatError(state, t("chat.runControls.noActiveRun"));
+        }
       }
       stopTiming?.finish("ok");
     }
@@ -363,13 +381,23 @@ async function abortChatRun(
   if (!client || !state.connected) {
     return false;
   }
+  if (isChatStopping(state)) {
+    return false;
+  }
   const captured = intent ?? currentChatAbortIntent(state, client);
   const target = scope ? { ...captured, runId: null } : captured;
   const onSettled = beginTalkStop?.(target.runId);
   const stopTiming = intent === undefined ? beginControlUiInteraction("stop") : null;
-  const result = await requestChatAbort(client, { ...target, userInitiated: true });
-  onSettled?.(target.runId, result);
-  return settleChatAbortResponse(state, captured, result, stopTiming);
+  state.chatStopIntent = captured;
+  try {
+    const result = await requestChatAbort(client, { ...target, userInitiated: true });
+    onSettled?.(target.runId, result);
+    return await settleChatAbortResponse(state, captured, result, stopTiming);
+  } finally {
+    if (state.chatStopIntent === captured) {
+      state.chatStopIntent = undefined;
+    }
+  }
 }
 
 export async function replayPendingChatAbort(host: ChatAbortHost): Promise<boolean> {
