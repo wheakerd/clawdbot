@@ -315,6 +315,7 @@ function ownsChatAbortIntent(state: ChatAbortRunState, intent: ChatAbortIntent):
     terminalConversation.agentId === intent.conversation.agentId;
   return (
     state.client === intent.sourceClient &&
+    (!intent.sessionId || !session?.sessionId || intent.sessionId === session.sessionId) &&
     conversation.sessionKey === intent.conversation.sessionKey &&
     conversation.agentId === intent.conversation.agentId &&
     (sameTurn || ownsTerminal) &&
@@ -324,11 +325,7 @@ function ownsChatAbortIntent(state: ChatAbortRunState, intent: ChatAbortIntent):
 
 export function isChatStopping(state: ChatAbortRunState): boolean {
   const intent = state.chatStopIntent;
-  return Boolean(
-    intent &&
-    ownsChatAbortIntent(state, intent) &&
-    intent.sessionId === chatAbortTargetSession(state, intent)?.sessionId,
-  );
+  return Boolean(intent && ownsChatAbortIntent(state, intent));
 }
 
 async function settleChatAbortResponse(

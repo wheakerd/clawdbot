@@ -126,8 +126,10 @@ describe("chat pane Stop intent", () => {
     const fixture = createStopFixture();
     fixture.request.mockResolvedValueOnce({ status: "no-active-run", abortedRunId: null });
     fixture.state.refreshCurrentChat = vi.fn(async () => "refreshed" as const);
+    fixture.state.sessionsResult = sessionsWith();
     fixture.callbacks().onAbort?.();
     expect(fixture.state.chatStopIntent?.runId).toBe("original-run");
+    fixture.state.sessionsResult = sessionsWith(fixture.session);
     await handleAbortChat(fixture.state, { scope: "session", preserveDraft: true });
     await vi.waitFor(() => expect(fixture.state.lastError).toContain("no active reply"));
     expect(fixture.state.chatStopIntent).toBeUndefined();
