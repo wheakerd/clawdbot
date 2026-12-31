@@ -1,4 +1,5 @@
 import { stableStringify } from "@openclaw/normalization-core/stable-stringify";
+import type { GatewayHelloOk } from "../../api/gateway.ts";
 import { readOfflineStorageScope } from "../../app/boot-record.ts";
 import { hasOperatorSelfReadAccess } from "../../app/operator-access.ts";
 import { compareChatQueueOrder } from "../../lib/chat/chat-queue-order.ts";
@@ -53,7 +54,6 @@ import {
   type ChatOutboxReloadBinding,
   type CapturedChatOutboxInput,
 } from "./chat-outbox-reload-recovery.ts";
-import type { ChatState } from "./chat-state-contract.ts";
 import {
   type StoredChatQueueReplacement,
   admitStoredChatComposerQueueItemResult,
@@ -316,6 +316,9 @@ class ChatOutboxGatewayOwner {
       .toSorted(compareChatQueueOrder);
   }
   syncHost(host: Host, options: { notify?: boolean } = {}): void {
+    if (retainsRecoveringQueue(host)) {
+      return;
+    }
     if (this.ownerGatewayKey !== outboxOwnerKey(host)) {
       chatOutboxOwner(host).syncHost(host, options);
       return;
@@ -404,7 +407,7 @@ class ChatOutboxGatewayOwner {
     }
     const adopted: Host[] = [];
     for (const pane of previous.panes) {
-      if (outboxOwnerKey(pane) !== this.ownerGatewayKey) {
+      if (outboxOwnerKey(pane) !== this.ownerGatewayKey || retainsRecoveringQueue(pane)) {
         continue;
       }
       const subscription = subscriptions.get(pane)!;
@@ -1059,7 +1062,7 @@ export function chatOutboxOwner(host: Composer): ChatOutboxGatewayOwner {
   return owner;
 }
 
-export function chatOutboxOwnerForSync(host: Host & Pick<ChatState, "hello">) {
+function retainsRecoveringQueue(host: Host & { hello?: Partial<GatewayHelloOk> | null }): boolean {
   const auth = host.hello?.auth;
   if (
     host.connected &&
@@ -1071,9 +1074,11 @@ export function chatOutboxOwnerForSync(host: Host & Pick<ChatState, "hello">) {
     host.chatQueue.length
   ) {
     const scope = outboxStorageScopeKey(host, auth.recoveryScope);
-    if (host.chatQueue.every((item) => item.storageScope === scope)) {
-      return undefined;
-    }
+    return host.chatQueue.every((item) => item.storageScope === scope);
   }
-  return chatOutboxOwner(host);
+  return false;
+}
+
+export function chatOutboxOwnerForSync(host: Host) {
+  return retainsRecoveringQueue(host) ? undefined : chatOutboxOwner(host);
 }

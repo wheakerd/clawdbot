@@ -92,6 +92,8 @@ it.each(["retained", "recreated"] as const)(
       unsubscribe();
     }
     const target = pane === "recreated" ? reopen(host) : host;
+    const sibling = makeChatHost({ client: target.client, sessionKey: "agent:main:other" });
+    onTestFinished(chatOutboxOwner(sibling).subscribe(sibling));
     const recoveryReady = vi.spyOn(host.client!, "recoveryScopeReady", "get");
     target.connectionEpoch += 1;
     target.connected = true;
@@ -102,6 +104,7 @@ it.each(["retained", "recreated"] as const)(
     const queued = target.chatQueue;
     target.hello!.auth.recoveryScope = target.client!.recoveryScope;
     syncChatSending(target);
+    syncChatSending(sibling);
     await resumeStoredChatOutboxes(target);
     expect(target.chatQueue).toBe(queued);
     expect(requestCalls(host.request, "chat.send")).toHaveLength(1);

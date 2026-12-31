@@ -20,12 +20,7 @@ export function ComposerQueue(view: { composer: ChatComposerProps }) {
     view.composer.queue.length > 0 &&
     view.composer.gatewayClient?.recoveryScopeReady === false;
   return (
-    <fieldset
-      class="chat-queue-live"
-      aria-live="polite"
-      disabled={recovering()}
-      inert={recovering()}
-    >
+    <fieldset class="chat-queue-live" aria-live="polite" disabled={recovering()}>
       <Show
         when={
           view.composer.queue.length ||
@@ -48,7 +43,11 @@ export function ComposerQueue(view: { composer: ChatComposerProps }) {
             pausedQueueIds={view.composer.pausedQueueIds}
             onQueueResume={view.composer.onQueueResume}
             onQueueClear={view.composer.onQueueClear}
-            queuedEdit={view.composer.queuedEdit}
+            queuedEdit={
+              recovering() && !view.composer.queuedEdit?.editingId
+                ? undefined
+                : view.composer.queuedEdit
+            }
             sendShortcut={view.composer.sendShortcut}
             onQueueRemove={view.composer.onQueueRemove}
             onQueueCopy={view.composer.onQueueCopy}
