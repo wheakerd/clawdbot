@@ -283,8 +283,9 @@ export function createPageState(
     context.connectionBootstrap.prioritizeReconnect(client, { host: state, runId });
   state.cacheChatAvatarSource = (agentId, source) =>
     cacheChatAvatarSource(chatMessagesBySession, state, state, agentId, source);
-  state.refreshCurrentChat = () =>
+  state.refreshCurrentChat = (options) =>
     refreshPageChat(state, {
+      awaitHistory: options?.awaitHistory,
       historyLoad: loadChatHistory(state, { supersedeInFlight: true, fresh: true }),
     });
   state.resetToolStream = () => resetToolStream(state);

@@ -22,6 +22,7 @@ export type ChatAbortTargetState = SessionScopeHost & {
 };
 
 type ChatAbortIntentBase = {
+  activeRunIds?: readonly string[];
   sourceClient: GatewayBrowserClient;
   recoveryScope: string;
   sessionKey: string;
@@ -35,9 +36,7 @@ export type PendingChatAbort = ChatAbortIntentBase & {
   invitedSend?: true;
 };
 
-export type ChatAbortIntent =
-  | PendingChatAbort
-  | (ChatAbortIntentBase & { runId: null; activeRunIds: readonly string[] });
+export type ChatAbortIntent = PendingChatAbort | (ChatAbortIntentBase & { runId: null });
 
 export type ChatAbortRequestResult =
   | { ok: true; refreshHistory: boolean; stopped: boolean }
@@ -104,11 +103,11 @@ export function chatAbortRunIds(
   state: ChatAbortTargetState,
   activeRunIds?: readonly string[],
 ): readonly string[] {
-  if (state.chatRunId) {
-    return [state.chatRunId];
-  }
   if (activeRunIds?.length) {
     return activeRunIds;
+  }
+  if (state.chatRunId) {
+    return [state.chatRunId];
   }
   const sending = state.chatQueue?.find((item) => item.sendState === "sending" && item.sendRunId);
   return sending?.sendRunId ? [sending.sendRunId] : [];
@@ -117,6 +116,7 @@ export function chatAbortRunIds(
 export function currentChatAbortIntent(
   state: ChatAbortTargetState,
   sourceClient: GatewayBrowserClient,
+  scope?: "session",
 ): ChatAbortIntent {
   const runId = state.chatRunId;
   const target = {
@@ -128,12 +128,18 @@ export function currentChatAbortIntent(
   };
   const session = chatAbortTargetSession(state, target);
   const sessionId = session?.sessionId;
-  const base = { ...target, ...(sessionId ? { sessionId } : {}) };
+  const base = {
+    ...target,
+    ...(sessionId ? { sessionId } : {}),
+    ...(scope || !runId
+      ? { activeRunIds: chatAbortRunIds(state, session?.activeRunIds).slice() }
+      : {}),
+  };
   return runId
     ? {
         ...base,
         runId,
         ...(invitedSessionAccess(session) === "send" ? { invitedSend: true } : {}),
       }
-    : { ...base, runId: null, activeRunIds: chatAbortRunIds(state, session?.activeRunIds).slice() };
+    : { ...base, runId: null };
 }

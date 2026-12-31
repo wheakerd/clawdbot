@@ -151,7 +151,7 @@ type ChatAbortRunState = ChatAbortTargetState & {
   chatError?: string | null;
   chatRunError?: ChatRunError | null;
   lastLocalTerminalReconcile?: LocalTerminalReconcile | null;
-  refreshCurrentChat?: () => Promise<void>;
+  refreshCurrentChat?: (options?: { awaitHistory?: boolean }) => Promise<void>;
 };
 
 type TalkStopSettlement = (stoppedRunId: string | null, result: ChatAbortRequestResult) => void;
@@ -296,12 +296,12 @@ type ChatAbortOptions = { preserveDraft?: boolean; scope?: "session" };
 function ownsChatAbortIntent(state: ChatAbortRunState, intent: ChatAbortIntent): boolean {
   const conversation = resolveUiConversationIdentity(state, state.sessionKey);
   const session = chatAbortTargetSession(state, intent);
-  const runIds = chatAbortRunIds(state, session?.activeRunIds);
-  const sameTurn =
-    intent.runId === null
-      ? intent.activeRunIds.length === runIds.length &&
-        intent.activeRunIds.every((id) => runIds.includes(id))
-      : runIds.length === 1 && runIds[0] === intent.runId;
+  const runIds = chatAbortRunIds(state, intent.activeRunIds ? session?.activeRunIds : undefined);
+  const sameTurn = intent.activeRunIds
+    ? (!state.chatRunId || state.chatRunId === intent.runId || runIds.includes(state.chatRunId)) &&
+      intent.activeRunIds.length === runIds.length &&
+      intent.activeRunIds.every((id) => runIds.includes(id))
+    : runIds.length === 1 && runIds[0] === intent.runId;
   const terminal = state.lastLocalTerminalReconcile;
   const terminalConversation = terminal
     ? resolveUiConversationIdentity(state, terminal.sessionKey, terminal.agentId)
@@ -355,7 +355,7 @@ async function settleChatAbortResponse(
       }
     } else {
       if (result.refreshHistory && state.connected) {
-        await state.refreshCurrentChat?.();
+        await state.refreshCurrentChat?.({ awaitHistory: true });
         if (
           !result.stopped &&
           isChatStopping(state) &&
@@ -375,7 +375,6 @@ async function settleChatAbortResponse(
 
 async function abortChatRun(
   state: ChatAbortRunState,
-  intent?: ChatAbortIntent,
   scope?: "session",
   beginTalkStop?: (runId: string | null) => TalkStopSettlement | undefined,
 ) {
@@ -386,10 +385,10 @@ async function abortChatRun(
   if (isChatStopping(state)) {
     return false;
   }
-  const captured = intent ?? currentChatAbortIntent(state, client);
+  const captured = currentChatAbortIntent(state, client, scope);
   const target = scope ? { ...captured, runId: null } : captured;
   const onSettled = beginTalkStop?.(target.runId);
-  const stopTiming = intent === undefined ? beginControlUiInteraction("stop") : null;
+  const stopTiming = beginControlUiInteraction("stop");
   state.chatStopIntent = captured;
   try {
     const result = await requestChatAbort(client, { ...target, userInitiated: true });
@@ -456,7 +455,8 @@ export async function replayPendingChatAbort(host: ChatAbortHost): Promise<boole
     }
     return false;
   }
-  return abortChatRun(host, intent);
+  const result = await requestChatAbort(client, { ...intent, userInitiated: true });
+  return settleChatAbortResponse(host, intent, result);
 }
 
 export async function handleAbortChat(host: ChatAbortHost, opts?: ChatAbortOptions): Promise<void> {
@@ -483,9 +483,7 @@ export async function handleAbortChat(host: ChatAbortHost, opts?: ChatAbortOptio
     host.pendingAbort = pendingAbort;
     return;
   }
-  await abortChatRun(host, undefined, opts?.scope, (runId) =>
-    host.beginTalkStop?.(host.sessionKey, runId),
-  );
+  await abortChatRun(host, opts?.scope, (runId) => host.beginTalkStop?.(host.sessionKey, runId));
 }
 
 function clearTimer(timer: TimerHandle | number | null | undefined) {

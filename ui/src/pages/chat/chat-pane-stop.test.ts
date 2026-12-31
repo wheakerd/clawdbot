@@ -131,6 +131,7 @@ describe("chat pane Stop intent", () => {
     await handleAbortChat(fixture.state, { scope: "session", preserveDraft: true });
     await vi.waitFor(() => expect(fixture.state.lastError).toContain("no active reply"));
     expect(fixture.state.chatStopIntent).toBeUndefined();
+    expect(fixture.state.refreshCurrentChat).toHaveBeenCalledWith({ awaitHistory: true });
     expect(fixture.request).toHaveBeenCalledExactlyOnceWith("sessions.abort", {
       key: fixture.session.key,
       userInitiated: true,
@@ -148,10 +149,31 @@ describe("chat pane Stop intent", () => {
     callbacks().onAbort?.();
     expect(request).toHaveBeenCalledOnce();
     state.chatQueue = [];
+    callbacks().onAbort?.();
+    expect(request).toHaveBeenCalledOnce();
+    state.chatRunId = "original-run";
     session.activeRunIds = ["replacement-run"];
     callbacks().onAbort?.();
     expect(request).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(state.chatStopIntent).toBeUndefined());
+  });
+
+  it("replays the exact offline Stop even while another turn is stopping", async () => {
+    const fixture = createStopFixture();
+    fixture.disconnect();
+    fixture.callbacks().onAbort?.();
+    fixture.reconnect();
+    fixture.state.chatRunId = "new-run";
+    fixture.session.activeRunIds = ["new-run"];
+    fixture.callbacks().onAbort?.();
+    await replayPendingChatAbort(fixture.state);
+    expect(fixture.request.mock.calls).toEqual([
+      ["sessions.abort", { key: fixture.session.key, userInitiated: true }],
+      [
+        "chat.abort",
+        { sessionKey: fixture.session.key, runId: "original-run", userInitiated: true },
+      ],
+    ]);
   });
 
   it("does not fall back to exact Stop when session Stop becomes unavailable", () => {
