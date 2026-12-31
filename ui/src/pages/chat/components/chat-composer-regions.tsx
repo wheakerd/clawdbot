@@ -15,15 +15,16 @@ const ComposerProgressCard = lazy(() => import("./chat-composer-progress-card.ts
 export function ComposerQueue(view: { composer: ChatComposerProps }) {
   const canAct = () =>
     view.composer.connected && view.composer.canSend && !view.composer.submitDisabledReason;
+  const recovering = () =>
+    view.composer.connected &&
+    view.composer.queue.length > 0 &&
+    view.composer.gatewayClient?.recoveryScopeReady === false;
   return (
     <fieldset
       class="chat-queue-live"
       aria-live="polite"
-      disabled={
-        view.composer.connected &&
-        view.composer.queue.length > 0 &&
-        view.composer.gatewayClient?.recoveryScopeReady === false
-      }
+      disabled={recovering()}
+      inert={recovering()}
     >
       <Show
         when={
