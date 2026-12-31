@@ -261,7 +261,7 @@ export async function withOrderedSessionEntriesInWorker<T>(
     return runOpenClawAgentWriteAdmissions(
       selected.map(({ input: selectedInput, database }) => {
         const readSessionKeys =
-          !selectedInput.selection && selectedInput.sessionKeys?.length
+          !selectedInput.selection && !selectedInput.transcript && selectedInput.sessionKeys?.length
             ? [
                 ...new Set([
                   ...selectedInput.sessionKeys.flatMap((key) => collectSessionEntryLookupKeys(key)),

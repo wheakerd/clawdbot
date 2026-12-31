@@ -631,3 +631,62 @@ test("captures the physical source after its queued creation", async ({ state: {
     await Promise.allSettled([read, writer]);
   }
 });
+
+test("waits behind a scoped writer on another key when an ordered read requests transcript facts", async ({
+  store,
+}) => {
+  const { database, options, env } = store;
+  const baseKey = "agent:main:cron:shared";
+  const runKey = "agent:main:cron:shared:run:1";
+  writeSessionEntry(database, baseKey, { sessionId: "shared-transcript", updatedAt: 1 });
+  writeSessionEntry(database, runKey, { sessionId: "shared-transcript", updatedAt: 1 });
+  const writerEntered = createDeferred();
+  const releaseWriter = createDeferred();
+  const order: string[] = [];
+  const writer = runOpenClawAgentWorkerWrite(
+    options,
+    async () => {
+      writerEntered.resolve();
+      await releaseWriter.promise;
+      order.push("writer-run");
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    "transcript-only",
+    [runKey],
+  );
+  await writerEntered.promise;
+  const transcriptRead = withSessionEntriesFromStoresInWorker(
+    [
+      {
+        agentId: options.agentId,
+        storePath: database.path,
+        sessionKeys: [baseKey],
+        transcript: { sessionKey: baseKey, entryIds: [], includeMessagePresence: true },
+        env,
+      },
+    ],
+    () => {
+      order.push("transcript-read");
+    },
+    { ordered: true },
+  );
+  try {
+    await withSessionEntriesFromStoresInWorker(
+      [{ agentId: options.agentId, storePath: database.path, sessionKeys: [baseKey], env }],
+      () => {
+        order.push("entry-only-read");
+      },
+      { ordered: true },
+    );
+    expect(order).toEqual(["entry-only-read"]);
+    releaseWriter.resolve();
+    await Promise.all([writer, transcriptRead]);
+    expect(order).toEqual(["entry-only-read", "writer-run", "transcript-read"]);
+  } finally {
+    releaseWriter.resolve();
+    await Promise.allSettled([writer, transcriptRead]);
+  }
+});
