@@ -357,8 +357,10 @@ describe("transient outbox delivery recovery", () => {
       await vi.advanceTimersByTimeAsync(300_000);
       const before = attempt.mock.calls.length;
       expect(before).toBeGreaterThan(0);
+      const historyReads = requestCalls(host.request, "chat.history").length;
       await retryQueuedChatMessage(host, host.chatQueue[0]!.id, { source: "user" });
       expect(attempt).toHaveBeenCalledTimes(before + 1);
+      expect(requestCalls(host.request, "chat.history")).toHaveLength(historyReads + 1);
 
       await vi.advanceTimersByTimeAsync(5_000_000);
       expect(host.chatQueue).toMatchObject([

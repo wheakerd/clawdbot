@@ -33,7 +33,11 @@ import {
   type StoredChatOutboxReadiness,
 } from "./chat-outbox-drain.ts";
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
-import { CHAT_OUTBOX_RETRY_DEFAULT_MS, retryableGatewayDelayMs } from "./chat-outbox-retry.ts";
+import {
+  CHAT_OUTBOX_RETRY_DEFAULT_MS,
+  consumeChatOutboxRetry,
+  retryableGatewayDelayMs,
+} from "./chat-outbox-retry.ts";
 import { chatOutboxDeliveryTarget } from "./chat-outbox-scopes.ts";
 import { chatProviderReviewRow } from "./chat-provider-review.ts";
 import {
@@ -305,9 +309,10 @@ export async function retryChatDelivery(
   if (userInitiated) {
     resumeParkedChatQueueItem(host, outbox, id);
   }
-  const retriesRefusal = userInitiated && item.sendState === "waiting-reconnect";
-  const explicitAdmission =
-    retry.queueMode || retriesFailedDelivery || retriesAttempted || retriesRefusal;
+  if (userInitiated && item.sendState === "waiting-reconnect") {
+    consumeChatOutboxRetry(host, storedChatOutboxScopeKey(outbox), true, id);
+  }
+  const explicitAdmission = retry.queueMode || retriesFailedDelivery || retriesAttempted;
   const options: QueuedChatSendOptions | undefined = explicitAdmission
     ? {
         routingSessionKey: host.sessionKey,
