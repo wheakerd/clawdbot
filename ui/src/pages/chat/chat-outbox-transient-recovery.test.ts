@@ -317,7 +317,7 @@ describe("transient outbox delivery recovery", () => {
   );
 
   it.each(["chat.send", "chat.history"] as const)(
-    "offers Retry once %s keeps rejecting, then sends each input once in order",
+    "retries a %s refusal on request, holds it at the limit, then sends in order",
     async (method) => {
       const rejection = unavailable("Chat history is rebuilding. Try again shortly.");
       let rebuilding = true;
@@ -354,13 +354,19 @@ describe("transient outbox delivery recovery", () => {
       host.chatMessage = "second input";
       await handleSendChat(host);
 
-      await vi.advanceTimersByTimeAsync(600_000);
+      await vi.advanceTimersByTimeAsync(300_000);
+      const before = attempt.mock.calls.length;
+      expect(before).toBeGreaterThan(0);
+      await retryQueuedChatMessage(host, host.chatQueue[0]!.id, { source: "user" });
+      expect(attempt).toHaveBeenCalledTimes(before + 1);
+
+      await vi.advanceTimersByTimeAsync(5_000_000);
       expect(host.chatQueue).toMatchObject([
         { text: "first input", sendState: "held", sendError: rejection.message },
         { text: "second input", sendState: "waiting-idle" },
       ]);
-      await vi.advanceTimersByTimeAsync(600_000);
-      expect(attempt).toHaveBeenCalledTimes(11);
+      await vi.advanceTimersByTimeAsync(5_000_000);
+      expect(attempt).toHaveBeenCalledTimes(before + 121);
 
       rebuilding = false;
       await retryQueuedChatMessage(host, host.chatQueue[0]!.id, { source: "user" });

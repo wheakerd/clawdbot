@@ -47,6 +47,10 @@ export function isExpectedGatewayWait(err: unknown): boolean {
   );
 }
 
+export function isChatRefusal(err: unknown): err is GatewayRequestError {
+  return err instanceof GatewayRequestError && !isExpectedGatewayWait(err);
+}
+
 function normalizeChatSendAckStatus(status: unknown): ChatSendAckStatus {
   return status === "in_flight" || status === "ok" || status === "timeout" || status === "error"
     ? status

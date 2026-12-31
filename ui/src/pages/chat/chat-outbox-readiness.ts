@@ -46,7 +46,7 @@ import {
   readQueuedMessageById,
   updateQueuedMessage,
 } from "./chat-queue.ts";
-import { isExpectedGatewayWait } from "./chat-send-ack.ts";
+import { isChatRefusal } from "./chat-send-ack.ts";
 import type { ChatHost } from "./chat-send-contract.ts";
 import { chatOutboxDrainDependencies, deliverChatQueueItem } from "./chat-send-delivery.ts";
 import { canSendVolatileQueueItem, reconnectSafeQueuedSendState } from "./chat-send-eligibility.ts";
@@ -305,7 +305,9 @@ export async function retryChatDelivery(
   if (userInitiated) {
     resumeParkedChatQueueItem(host, outbox, id);
   }
-  const explicitAdmission = retry.queueMode || retriesFailedDelivery || retriesAttempted;
+  const retriesRefusal = userInitiated && item.sendState === "waiting-reconnect";
+  const explicitAdmission =
+    retry.queueMode || retriesFailedDelivery || retriesAttempted || retriesRefusal;
   const options: QueuedChatSendOptions | undefined = explicitAdmission
     ? {
         routingSessionKey: host.sessionKey,
@@ -334,7 +336,7 @@ export async function reconcileStoredChatOutboxHead(
   item: ChatQueueItem,
   client: NonNullable<ChatHost["client"]>,
   ownerIsCurrent: () => boolean,
-  scheduleRetry: (delayMs: number, expectedWait: boolean) => void,
+  scheduleRetry: (delayMs: number, refusedItemId?: string) => void,
   ownsDelivery?: () => boolean,
   description?: Promise<ChatHistoryResult["sessionInfo"]>,
 ): Promise<StoredChatOutboxReadiness> {
@@ -557,8 +559,16 @@ export async function reconcileStoredChatOutboxHead(
         ? CHAT_OUTBOX_RETRY_DEFAULT_MS
         : retryableGatewayDelayMs(error);
     if (delay !== null && !queuedChatRetriesSpent(host, outbox, item, error)) {
-      scheduleRetry(delay, isExpectedGatewayWait(error));
-    } else if (delay !== null || error instanceof GatewayRequestError) {
+      const refused = isChatRefusal(error);
+      if (refused) {
+        updateQueuedMessage(host, item.id, (entry) => ({
+          ...entry,
+          sendState: "waiting-reconnect",
+          sendError: formatConnectError(error),
+        }));
+      }
+      scheduleRetry(delay, refused ? item.id : undefined);
+    } else if (error instanceof GatewayRequestError) {
       const message = formatConnectError(error);
       const retained = updateQueuedMessage(host, item.id, (entry) => ({
         ...entry,

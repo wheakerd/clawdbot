@@ -17,13 +17,13 @@ type RetryTimer = {
 };
 
 type RetryState = {
-  attempts: Map<string, { total: number; rejected: number }>;
+  attempts: Map<string, { total: number; refusals: number; refusedItemId?: string }>;
   timers: Map<string, RetryTimer>;
 };
 
 export const CHAT_OUTBOX_RETRY_DEFAULT_MS = 500;
 const RETRY_MAX_MS = 30_000;
-const RETRY_LIMIT = 10;
+const REFUSAL_RETRY_LIMIT = 120;
 const retryStates = new WeakMap<GatewayBrowserClient, RetryState>();
 
 function retryState(client: GatewayBrowserClient): RetryState {
@@ -47,8 +47,13 @@ export function retryableGatewayDelayMs(err: unknown): number | null {
   return Math.min(Math.max(err.retryAfterMs ?? CHAT_OUTBOX_RETRY_DEFAULT_MS, 100), RETRY_MAX_MS);
 }
 
-export function chatOutboxRetryLimitReached(client: GatewayBrowserClient, key: string): boolean {
-  return (retryState(client).attempts.get(key)?.rejected ?? 0) >= RETRY_LIMIT;
+export function chatOutboxRefusalLimitReached(
+  client: GatewayBrowserClient,
+  key: string,
+  itemId: string,
+): boolean {
+  const attempts = retryState(client).attempts.get(key);
+  return attempts?.refusedItemId === itemId && attempts.refusals >= REFUSAL_RETRY_LIMIT;
 }
 
 export function scheduleChatOutboxRetry(
@@ -57,7 +62,7 @@ export function scheduleChatOutboxRetry(
   delayMs: number,
   wake: (host: ChatHost) => void,
   guard?: RetryGuard,
-  expectedWait = false,
+  refusedItemId?: string,
 ): void {
   const client = host.client;
   if (!host.connected || !client) {
@@ -75,7 +80,13 @@ export function scheduleChatOutboxRetry(
   );
   state.attempts.set(key, {
     total: attempt,
-    rejected: (previous?.rejected ?? 0) + (expectedWait ? 0 : 1),
+    refusals:
+      refusedItemId === undefined
+        ? (previous?.refusals ?? 0)
+        : refusedItemId === previous?.refusedItemId
+          ? previous.refusals + 1
+          : 1,
+    refusedItemId: refusedItemId ?? previous?.refusedItemId,
   });
   const retry: RetryTimer = {
     timer: setTimeout(() => {

@@ -54,7 +54,7 @@ export function settleQueuedChatSendFailure(
   err: unknown,
   options: QueuedChatSendOptions | undefined,
   scope: StoredChatOutboxScope,
-  scheduleRetry: (delayMs: number, expectedWait?: boolean) => void,
+  scheduleRetry: (delayMs: number, refusedItemId?: string) => void,
   {
     finishSending,
     isVisible,
@@ -179,7 +179,7 @@ export function settleQueuedChatSendFailure(
           return storageFailed();
         }
         if (retryDelayMs !== null && !retriesSpent) {
-          scheduleRetry(retryDelayMs, expectedWait);
+          scheduleRetry(retryDelayMs, expectedWait ? undefined : id);
         }
       }
       if (restore) {
@@ -218,7 +218,7 @@ export function settleQueuedChatSendFailure(
       );
     }
     if (retryDelayMs !== null) {
-      scheduleRetry(retryDelayMs, expectedWait);
+      scheduleRetry(retryDelayMs, expectedWait ? undefined : id);
     }
     return "pending";
   }

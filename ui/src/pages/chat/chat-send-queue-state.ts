@@ -32,7 +32,7 @@ import type {
   QueuedChatStorageMode,
 } from "./chat-outbox-drain.ts";
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
-import { chatOutboxRetryLimitReached } from "./chat-outbox-retry.ts";
+import { chatOutboxRefusalLimitReached } from "./chat-outbox-retry.ts";
 import {
   chatProviderReviewRow,
   storedChatProviderReviewRow,
@@ -40,7 +40,7 @@ import {
 } from "./chat-provider-review.ts";
 import { parkedChatQueueRows } from "./chat-queue-pause.ts";
 import { readQueuedMessageById, updateQueuedMessage } from "./chat-queue.ts";
-import { isExpectedGatewayWait } from "./chat-send-ack.ts";
+import { isChatRefusal } from "./chat-send-ack.ts";
 import { restoreRejectedChatDelivery } from "./chat-send-composer.ts";
 import type { ChatHost } from "./chat-send-contract.ts";
 import { reconnectSafeQueuedSendState } from "./chat-send-eligibility.ts";
@@ -95,10 +95,10 @@ export function queuedChatRetriesSpent(
   item: ChatQueueItem,
   err: unknown,
 ): boolean {
-  if (!host.client || item.sendAttempts || isExpectedGatewayWait(err)) {
+  if (!host.client || item.sendAttempts || !isChatRefusal(err)) {
     return false;
   }
-  return chatOutboxRetryLimitReached(host.client, storedChatOutboxScopeKey(scope));
+  return chatOutboxRefusalLimitReached(host.client, storedChatOutboxScopeKey(scope), item.id);
 }
 
 export function resolveQueuedChatLeaf(

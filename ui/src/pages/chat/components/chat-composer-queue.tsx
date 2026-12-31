@@ -399,6 +399,11 @@ function ChatQueueItem(rowProps: {
   });
   const paused = () => rowProps.controls.pausedQueueIds?.has(item().id) === true;
   const failed = () => item().sendState === "failed" || item().sendState === "held";
+  const refused = () =>
+    item().sendState === "waiting-reconnect" &&
+    !item().sendAttempts &&
+    Boolean(item().sendError) &&
+    rowProps.controls.connected === true;
   const reconnecting = () =>
     !item().serverQueued &&
     !failed() &&
@@ -734,7 +739,7 @@ function ChatQueueItem(rowProps: {
         {item().cancelled ? (
           <ChatQueueCopyAction onCopy={() => rowProps.controls.onQueueCopy?.(item().id)} />
         ) : null}
-        {failed() && !editing() && rowProps.controls.onQueueRetry
+        {(failed() || refused()) && !editing() && rowProps.controls.onQueueRetry
           ? renderDeliveryAction("retry")
           : null}
         {showsSteer()
