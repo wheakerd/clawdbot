@@ -31,10 +31,10 @@ export async function readSessionTranscriptCohort<T, R>(
   caller: "history.hydration" | "history.model-context",
   readBeforeWriteSettlement = false,
 ): Promise<R> {
-  const sessionScopeKeys = scope.sessionKey
-    ? collectSessionEntryLookupKeys(scope.sessionKey)
-    : undefined;
-  const writeScopes = [...(sessionScopeKeys ?? []), sqliteSessionIdWriteScope(scope.sessionId)];
+  const writeScopes = [
+    ...(scope.sessionKey ? collectSessionEntryLookupKeys(scope.sessionKey) : []),
+    sqliteSessionIdWriteScope(scope.sessionId),
+  ];
   const assertActive = () => {
     signal?.throwIfAborted();
     assertCurrent();
@@ -85,7 +85,7 @@ export async function readSessionTranscriptCohort<T, R>(
   for (let attempt = 0; ; attempt++) {
     let assertUnchanged: (currentIdentity: DatabasePathIdentity) => void;
     let value: T;
-    const writeReserved = hasActiveOpenClawAgentWriteReservation(database, sessionScopeKeys);
+    const writeReserved = hasActiveOpenClawAgentWriteReservation(database);
     if (
       attempt === 0 &&
       !getOpenClawAgentDatabaseIfOpen(database)?.db.isTransaction &&
@@ -106,7 +106,7 @@ export async function readSessionTranscriptCohort<T, R>(
         assertUnchanged = captureMutationWitness(identity, writeReserved);
         value = await read();
         assertActive();
-        if (writeReserved || hasActiveOpenClawAgentWriteReservation(database, sessionScopeKeys)) {
+        if (writeReserved || hasActiveOpenClawAgentWriteReservation(database)) {
           needsAdmittedValidation = true;
         } else {
           const currentIdentity = await prepare();

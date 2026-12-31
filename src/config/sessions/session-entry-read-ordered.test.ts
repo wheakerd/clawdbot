@@ -632,7 +632,7 @@ test("captures the physical source after its queued creation", async ({ state: {
   }
 });
 
-test("waits behind a scoped writer on another key when an ordered read requests transcript facts", async ({
+test("waits behind a scoped writer on another key when an ordered read requests transcript or lifecycle facts", async ({
   store,
 }) => {
   const { database, options, env } = store;
@@ -673,6 +673,21 @@ test("waits behind a scoped writer on another key when an ordered read requests 
     },
     { ordered: true },
   );
+  const lifecycleRead = withSessionEntriesFromStoresInWorker(
+    [
+      {
+        agentId: options.agentId,
+        storePath: database.path,
+        sessionKeys: [baseKey],
+        lifecycleSessionKey: baseKey,
+        env,
+      },
+    ],
+    () => {
+      order.push("lifecycle-read");
+    },
+    { ordered: true },
+  );
   try {
     await withSessionEntriesFromStoresInWorker(
       [{ agentId: options.agentId, storePath: database.path, sessionKeys: [baseKey], env }],
@@ -683,10 +698,10 @@ test("waits behind a scoped writer on another key when an ordered read requests 
     );
     expect(order).toEqual(["entry-only-read"]);
     releaseWriter.resolve();
-    await Promise.all([writer, transcriptRead]);
-    expect(order).toEqual(["entry-only-read", "writer-run", "transcript-read"]);
+    await Promise.all([writer, transcriptRead, lifecycleRead]);
+    expect(order).toEqual(["entry-only-read", "writer-run", "transcript-read", "lifecycle-read"]);
   } finally {
     releaseWriter.resolve();
-    await Promise.allSettled([writer, transcriptRead]);
+    await Promise.allSettled([writer, transcriptRead, lifecycleRead]);
   }
 });

@@ -141,17 +141,13 @@ function hasActiveWorkerHolder(storePath: string): boolean {
 
 export function hasActiveOpenClawAgentWriteReservation(
   options: OpenClawAgentDatabaseOptions,
-  sessionKeys?: readonly string[],
 ): boolean {
   const pathname = resolveOpenClawAgentSqlitePath(options);
   const canonicalPath = getSqliteDatabaseAdmissionSourceForPath(pathname)?.canonicalPath;
-  const encoded = encodeSessionScopeKeys(sessionKeys);
-  const scopeKeys = encoded ? new Set(encoded) : undefined;
   return (
     admission.acquisition !== undefined ||
-    hasConflictingStoreWriter(admission.queues, pathname, scopeKeys) ||
-    (canonicalPath !== undefined &&
-      hasConflictingStoreWriter(admission.queues, canonicalPath, scopeKeys))
+    hasConflictingStoreWriter(admission.queues, pathname) ||
+    (canonicalPath !== undefined && hasConflictingStoreWriter(admission.queues, canonicalPath))
   );
 }
 
