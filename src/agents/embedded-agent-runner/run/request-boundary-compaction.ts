@@ -15,10 +15,8 @@ import { formatErrorMessage } from "../../../infra/errors.js";
 import { getGlobalHookRunner } from "../../../plugins/hook-runner-global.js";
 import type { ProviderPlugin } from "../../../plugins/provider-plugin.types.js";
 import { getGatewayRestartDrainSignal } from "../../../process/gateway-work-admission.js";
-import { isPromptCacheKeepWarmSessionKey } from "../../../sessions/prompt-cache-recovery.js";
 import { CONTEXT_OVERFLOW_ERROR_MESSAGE } from "../../../shared/assistant-error-format.js";
 import { runOutsideAsyncWorkScope } from "../../../shared/async-work-scope.js";
-import { HISTORY_SUMMARY_FAILED_MESSAGE } from "../../../shared/run-failure-notice.js";
 import {
   deferBoundaryMaintenanceOnce,
   isEngineCompactionDeclined,
@@ -217,9 +215,6 @@ export function createRequestBoundaryCompaction(params: {
     summaryHandOff !== undefined && "failed" in summaryHandOff ? summaryHandOff.failed : undefined;
   let failed = handedOffFailure !== undefined;
   let earlySummaryStarted = false;
-  let guardSummaryFailed = failed;
-  let overWindowSummaryFailed = false;
-  let liveHistoryDropped = false;
   let omissionReported = false;
   let pendingSwitch = params.modelSwitch;
   const onFallbackRequested = failed ? undefined : params.onFallbackRequested;
@@ -254,14 +249,6 @@ export function createRequestBoundaryCompaction(params: {
     const historyLimits = resolveEmbeddedSessionContextLimits({
       contextTokenBudget: params.contextTokenBudget,
     });
-    const storedPressure = params.session.sessionManager.getHistoryGuardPressure(historyLimits);
-    const historyGuard = {
-      ...storedPressure,
-      shouldCompact:
-        storedPressure.shouldCompact &&
-        !params.session.sessionManager.isHistoryGuardFilledByUnreadImages(historyLimits),
-    };
-    liveHistoryDropped ||= historyGuard.historyDropped;
     const assertActive = () => {
       requestOptions.signal?.throwIfAborted();
       params.assertActive();
@@ -317,18 +304,6 @@ export function createRequestBoundaryCompaction(params: {
     const { agentId, sessionKey } = params.postCompaction ?? {};
     const idleKey =
       agentId && sessionKey ? promptCacheKeepWarmCandidateKey(agentId, sessionKey) : undefined;
-    if (
-      idleKey &&
-      sessionKey &&
-      isPromptCacheKeepWarmSessionKey(sessionKey) &&
-      !isIdleSummaryDisabled(params.postCompaction?.config) &&
-      params.session.sessionManager.isNearHistoryGuard(historyLimits)
-    ) {
-      promptCacheKeepWarmState.nearHistoryGuard.add(idleKey);
-    } else if (idleKey) {
-      promptCacheKeepWarmState.nearHistoryGuard.delete(idleKey);
-    }
-    const guardDroppedHistory = historyGuard.shouldCompact && historyGuard.historyDropped;
     const continueFromChangedHistory: (active: boolean) => never = (active) => {
       if (params.runId && active) {
         getProviderPromptState(params.runId).persistentReasoning?.recordCompaction(
@@ -343,7 +318,8 @@ export function createRequestBoundaryCompaction(params: {
       conservativeInputTokens < softTriggerTokens &&
       params.session.agent.state.pendingToolCalls.size === 0 &&
       params.isToolBoundarySafe?.() === true
-        ? ((historyGuard.shouldCompact
+        ? ((context.messages.some((message) => countImageBytes(message) > 0) &&
+          params.session.sessionManager.getHistoryGuardPressure(historyLimits).shouldCompact
             ? params.session.sessionManager.planHistoryGuardImageOmissions(historyLimits)
             : undefined) ??
           (imageSessionKey
@@ -429,7 +405,7 @@ export function createRequestBoundaryCompaction(params: {
       return anchor;
     };
     let startAnnounced = false;
-    const compactionReason = historyGuard.shouldCompact ? "history_guard" : "threshold";
+    const compactionReason = "threshold";
     const compact = async (
       summary: WarmCheckpointSummary | undefined,
       source: {
@@ -467,12 +443,6 @@ export function createRequestBoundaryCompaction(params: {
         timeoutMs: params.timeoutMs,
         hooksHandled: Boolean(params.hookContext),
         reason: compactionReason,
-        ...(historyGuard.shouldCompact && !idle
-          ? {
-              historyGuardLimits:
-                params.session.sessionManager.getHistoryGuardLimits(historyLimits),
-            }
-          : {}),
         onError: (error) => {
           compactionError = error instanceof Error ? error : new Error(formatErrorMessage(error));
         },
@@ -527,9 +497,7 @@ export function createRequestBoundaryCompaction(params: {
       ) {
         if (
           running.sent &&
-          (historyGuard.shouldCompact
-            ? manager.fitsHistoryGuardFrom(running.sent.firstKeptEntryId, historyLimits)
-            : coversCompactionTrigger(running.sent.tokensBefore, softTriggerTokens)) &&
+          coversCompactionTrigger(running.sent.tokensBefore, softTriggerTokens) &&
           manager[sessionManagerReadTranscriptEntry](running.sent.throughEntryId) &&
           !isIdleSummaryDisabled(params.postCompaction?.config)
         ) {
@@ -654,16 +622,11 @@ export function createRequestBoundaryCompaction(params: {
             previousRoute.model !== idle.route.model
           : model.provider !== idle.route.provider || model.id !== idle.route.model;
         const disabled = isIdleSummaryDisabled(params.postCompaction?.config);
-        const guardNeedsNewSummary =
-          guardDroppedHistory ||
-          (historyGuard.shouldCompact &&
-            !manager.fitsHistoryGuardFrom(idle.result.firstKeptEntryId, historyLimits));
         // The summary is plain text: any auth profile on the same model can apply it.
-        const ineligible = otherModel || disabled || guardNeedsNewSummary;
+        const ineligible = otherModel || disabled;
         const boundarySafe = params.isToolBoundarySafe?.() === true;
         const covers =
           previousRoute !== undefined ||
-          historyGuard.shouldCompact ||
           coversCompactionTrigger(idle.result.tokensBefore, softTriggerTokens);
         const mayApply =
           !ineligible &&
@@ -688,9 +651,7 @@ export function createRequestBoundaryCompaction(params: {
           assertActive();
           if (!readable && stale) {
             discard();
-            const reason = guardNeedsNewSummary
-              ? "history guard requires compaction"
-              : "the history or route changed";
+            const reason = "the history or route changed";
             log.debug(`Discarded the idle summary for ${redactIdentifier(sessionKey)}: ${reason}`);
           }
         } else if (
@@ -769,7 +730,6 @@ export function createRequestBoundaryCompaction(params: {
       agentId &&
       sessionKey &&
       summaryOwner?.storePath &&
-      !historyGuard.shouldCompact &&
       params.isToolBoundarySafe?.() === true &&
       conservativeInputTokens >= softTriggerTokens
     ) {
@@ -851,7 +811,7 @@ export function createRequestBoundaryCompaction(params: {
       (maintenance.pressureSource === "transcript_estimate"
         ? Math.ceil(omitted * SAFETY_MARGIN)
         : omitted);
-    if (!historyGuard.shouldCompact && !overWindow && retryInputTokens < softTriggerTokens) {
+    if (!overWindow && retryInputTokens < softTriggerTokens) {
       const storePath = manager.getSessionTarget()?.storePath;
       if (
         !earlySummaryStarted &&
@@ -862,8 +822,7 @@ export function createRequestBoundaryCompaction(params: {
         sessionKey &&
         idleKey &&
         storePath &&
-        (promptCacheKeepWarmState.nearHistoryGuard.has(idleKey) ||
-          retryInputTokens >= softTriggerTokens - resolveEarlySummaryLead(contextTokens))
+        retryInputTokens >= softTriggerTokens - resolveEarlySummaryLead(contextTokens)
       ) {
         const signals = [getGatewayRestartDrainSignal(), params.turnSignal];
         runWithoutOwnedSessionTranscriptWrites(() =>
@@ -886,10 +845,13 @@ export function createRequestBoundaryCompaction(params: {
           log.warn(`Early compaction summary failed: ${formatErrorMessage(error)}`);
         });
       }
+      if (handedOffFailure) {
+        handedOffFailure = undefined;
+        failed = false;
+      }
       return undefined;
     }
     if (
-      !historyGuard.shouldCompact &&
       !afterToolResult &&
       !requestAnchor &&
       transportOutputTokens !== undefined &&
@@ -912,7 +874,6 @@ export function createRequestBoundaryCompaction(params: {
       options?.reasoning,
     );
     if (
-      !historyGuard.shouldCompact &&
       !failed &&
       !overWindow &&
       afterToolResult &&
@@ -934,7 +895,6 @@ export function createRequestBoundaryCompaction(params: {
         : Math.max(maxOutputTokens, transportOutputTokens ?? 0);
     if (
       params.discardsHistory &&
-      !historyGuard.shouldCompact &&
       retryInputTokens < outgoing.promptBudgetBeforeReserve &&
       retryInputTokens + unmeasuredInput + summaryOutputTokens <= window
     ) {
@@ -988,9 +948,6 @@ export function createRequestBoundaryCompaction(params: {
       compactionError?: Error,
     ): Promise<Context | undefined> => {
       if (!overWindow) {
-        if (liveHistoryDropped) {
-          await reportOmission();
-        }
         return undefined;
       }
       const failure = compactionError && resolveCompactionFailoverError(compactionError, model);
@@ -1010,12 +967,7 @@ export function createRequestBoundaryCompaction(params: {
       });
       if (!fitted) {
         throw (
-          compactionError ??
-          new Error(
-            historyGuard.shouldCompact
-              ? HISTORY_SUMMARY_FAILED_MESSAGE
-              : `Auto-compaction failed. ${CONTEXT_OVERFLOW_ERROR_MESSAGE}`,
-          )
+          compactionError ?? new Error(`Auto-compaction failed. ${CONTEXT_OVERFLOW_ERROR_MESSAGE}`)
         );
       }
       log.warn("Sending this request with earlier history shortened to fit the context window");
@@ -1026,17 +978,15 @@ export function createRequestBoundaryCompaction(params: {
     const priorFailure = handedOffFailure;
     handedOffFailure = undefined;
     if (priorFailure) {
-      overWindowSummaryFailed = overWindow;
       return continueWithoutCompaction(priorFailure);
     }
-    const requiredSummaryFailed = overWindow ? overWindowSummaryFailed : guardSummaryFailed;
-    if (failed && (requiredSummaryFailed || !historyGuard.shouldCompact || !boundarySafe)) {
+    if (failed) {
       return continueWithoutCompaction();
     }
     if (!overWindow && !boundarySafe) {
       return undefined;
     }
-    const mayUseHeldSummary = boundarySafe && !guardDroppedHistory && !heldSummaryTried;
+    const mayUseHeldSummary = boundarySafe && !heldSummaryTried;
     using announced = mayUseHeldSummary ? await settleRunningSummary() : undefined;
     if (mayUseHeldSummary) {
       await applyHeldSummary(true, transportBudget, announced);
@@ -1045,10 +995,7 @@ export function createRequestBoundaryCompaction(params: {
       failed = true;
       return continueWithoutCompaction();
     }
-    const liveHistoryIncomplete =
-      params.projectedHistory ||
-      liveHistoryDropped ||
-      (historyGuard.shouldCompact && params.shortenedHistory);
+    const liveHistoryIncomplete = params.projectedHistory;
     // The warm request may differ only outside the cached prefix. Where the protocol keeps
     // `tool_choice` out of its cache key, forbid a tool call the summary would never run.
     await runBoundaryMemoryCheckpoint();
@@ -1117,8 +1064,6 @@ export function createRequestBoundaryCompaction(params: {
     }
     const alreadyFailed = failed;
     failed = true;
-    guardSummaryFailed ||= historyGuard.shouldCompact;
-    overWindowSummaryFailed ||= overWindow;
     log.warn(
       overWindow
         ? "Request-boundary compaction committed nothing; the request exceeds the context window"
