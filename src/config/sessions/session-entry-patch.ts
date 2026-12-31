@@ -101,8 +101,8 @@ export async function patchSessionEntryInWorker(params: {
   let committing = false;
   let retainedEntry: SessionEntry | undefined;
   let standaloneCensus: ReturnType<typeof registerSessionPatchEntry>;
-  const writeSessionKeys =
-    params.selection.kind === "entry"
+  const writeSessionKeys = params.reduction
+    ? params.selection.kind === "entry"
       ? collectSessionEntryLookupKeys(params.selection.sessionKey)
       : [
           ...new Set(
@@ -110,7 +110,8 @@ export async function patchSessionEntryInWorker(params: {
               (key) => collectSessionEntryLookupKeys(key),
             ),
           ),
-        ];
+        ]
+    : undefined;
   const operation = runSessionEntryWorkerOperation<
     SessionEntryPatchCommitted,
     SessionEntryPatchResult

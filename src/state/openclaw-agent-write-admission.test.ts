@@ -988,6 +988,8 @@ it("lets scoped ordered reads overlap unrelated session writes while preserving 
   signal,
 }) => {
   const { options, order, record } = makeFixture("main");
+  fs.writeFileSync(options.path, "db");
+  const readIdentity = readDatabasePathIdentitySync(options.path);
   const writerBEntered = createDeferred();
   const releaseWriterB = createDeferred();
   const readA1Entered = createDeferred();
@@ -1001,7 +1003,7 @@ it("lets scoped ordered reads overlap unrelated session writes while preserving 
       writerBEntered.resolve();
       await releaseWriterB.promise;
       nestedRejection = await writeMany(
-        [{ ...options, readSessionKeys: ["session-a"] }],
+        [{ ...options, readIdentity, readSessionKeys: ["session-a"] }],
         () => "x",
       ).then(
         () => undefined,
@@ -1017,34 +1019,54 @@ it("lets scoped ordered reads overlap unrelated session writes while preserving 
     ["session-b"],
   );
   await writerBEntered.promise;
-  const readA1 = writeMany([{ ...options, readSessionKeys: ["session-a"] }], async () => {
-    readA1Entered.resolve();
-    await releaseReadA1.promise;
-    order.push("read-a1");
-  });
-  const readA2 = writeMany([{ ...options, readSessionKeys: ["session-a"] }], async () => {
-    readA2Entered.resolve();
-    await releaseReadA2.promise;
-    order.push("read-a2");
-  });
-  const readB = writeMany([{ ...options, readSessionKeys: ["session-b"] }], record("read-b"));
+  const readA1 = writeMany(
+    [{ ...options, readIdentity, readSessionKeys: ["session-a"] }],
+    async () => {
+      readA1Entered.resolve();
+      await releaseReadA1.promise;
+      order.push("read-a1");
+    },
+  );
+  const readA2 = writeMany(
+    [{ ...options, readIdentity, readSessionKeys: ["session-a"] }],
+    async () => {
+      readA2Entered.resolve();
+      await releaseReadA2.promise;
+      order.push("read-a2");
+    },
+  );
+  const readB = writeMany(
+    [{ ...options, readIdentity, readSessionKeys: ["session-b"] }],
+    record("read-b"),
+  );
   try {
     await withinTest(Promise.all([readA1Entered.promise, readA2Entered.promise]), signal);
+    const writerATiming: { holderAtEnqueue?: { operation: string; heldMs: number } } = {};
     const writerA = workerWrite(
       options,
       record("writer-a"),
-      undefined,
+      writerATiming,
       undefined,
       undefined,
       undefined,
       undefined,
       ["session-a"],
     );
-    const readA3 = writeMany([{ ...options, readSessionKeys: ["session-a"] }], record("read-a3"));
+    await withinTest(
+      vi.waitFor(() => {
+        expect(writerATiming.holderAtEnqueue).toBeDefined();
+      }),
+      signal,
+    );
+    const readA3 = writeMany(
+      [{ ...options, readIdentity, readSessionKeys: ["session-a"] }],
+      record("read-a3"),
+    );
     expect(order).toEqual([]);
     releaseReadA1.resolve();
     releaseReadA2.resolve();
     await Promise.all([readA1, readA2]);
+    await delay(10);
     expect(order).toEqual(["read-a1", "read-a2"]);
     releaseWriterB.resolve();
     await Promise.all([writerB, readB, writerA, readA3]);

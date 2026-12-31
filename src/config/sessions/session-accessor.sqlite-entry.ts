@@ -483,7 +483,10 @@ async function patchSqliteSessionEntrySnapshot(
     });
   const sourceAssertion = options.workerGuard?.source;
   const writeSessionKeys =
-    useWorker && !params.sharedWriteReserved && !sourceAssertion?.nativeSource
+    useWorker &&
+    typeof params.update !== "function" &&
+    !params.sharedWriteReserved &&
+    !sourceAssertion?.nativeSource
       ? params.selection.kind === "entry"
         ? collectSessionEntryLookupKeys(params.selection.sessionKey)
         : [
