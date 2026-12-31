@@ -51,7 +51,6 @@ type ReservationTiming = AgentDatabaseWriteTiming & {
 };
 
 const MAX_BACKGROUND_DEFERRAL_MS = 5_000;
-const WHOLE_STORE_READ_KEYS = ["transcript", "board"] as const;
 
 function encodeSessionScopeKeys(sessionKeys?: readonly string[]): string[] | undefined {
   if (!sessionKeys?.length) {
@@ -778,12 +777,9 @@ export async function runOpenClawAgentWriteAdmissions<T>(
             ? Promise.resolve().then(run)
             : observeWriteAdmission("ordered-read", pathname, undefined, (timing) => {
                 const option = selected.get(pathname)!;
-                const sharedKeys =
-                  option.readSessionKeys === undefined
-                    ? undefined
-                    : option.readSessionKeys.length > 0
-                      ? encodeSessionScopeKeys(option.readSessionKeys)
-                      : WHOLE_STORE_READ_KEYS;
+                const sharedKeys = option.readSessionKeys?.length
+                  ? encodeSessionScopeKeys(option.readSessionKeys)
+                  : undefined;
                 if (!option.readIdentity) {
                   return runAgentDatabasePathWriteAdmission(
                     pathname,

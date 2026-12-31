@@ -658,6 +658,15 @@ test("waits behind a scoped writer on another key when an ordered read requests 
     [runKey],
   );
   await writerEntered.promise;
+  await withSessionEntriesFromStoresInWorker(
+    [{ agentId: options.agentId, storePath: database.path, sessionKeys: [baseKey], env }],
+    () => {
+      order.push("entry-before");
+    },
+    { ordered: true },
+  );
+  expect(order).toEqual(["entry-before"]);
+  const transcriptPrepared = createTestCheckpoint();
   const transcriptRead = withSessionEntriesFromStoresInWorker(
     [
       {
@@ -671,8 +680,9 @@ test("waits behind a scoped writer on another key when an ordered read requests 
     () => {
       order.push("transcript-read");
     },
-    { ordered: true },
+    { ordered: true, prepareSource: () => transcriptPrepared.resolve() },
   );
+  const lifecyclePrepared = createTestCheckpoint();
   const lifecycleRead = withSessionEntriesFromStoresInWorker(
     [
       {
@@ -686,22 +696,33 @@ test("waits behind a scoped writer on another key when an ordered read requests 
     () => {
       order.push("lifecycle-read");
     },
+    { ordered: true, prepareSource: () => lifecyclePrepared.resolve() },
+  );
+  await transcriptPrepared.waitBefore(transcriptRead, "Transcript read was not prepared");
+  await lifecyclePrepared.waitBefore(lifecycleRead, "Lifecycle read was not prepared");
+  const entryAfter = withSessionEntriesFromStoresInWorker(
+    [{ agentId: options.agentId, storePath: database.path, sessionKeys: [baseKey], env }],
+    () => {
+      order.push("entry-after");
+    },
     { ordered: true },
   );
   try {
-    await withSessionEntriesFromStoresInWorker(
-      [{ agentId: options.agentId, storePath: database.path, sessionKeys: [baseKey], env }],
-      () => {
-        order.push("entry-only-read");
-      },
-      { ordered: true },
-    );
-    expect(order).toEqual(["entry-only-read"]);
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    expect(order).toEqual(["entry-before"]);
     releaseWriter.resolve();
-    await Promise.all([writer, transcriptRead, lifecycleRead]);
-    expect(order).toEqual(["entry-only-read", "writer-run", "transcript-read", "lifecycle-read"]);
+    await Promise.all([writer, transcriptRead, lifecycleRead, entryAfter]);
+    expect(order).toEqual([
+      "entry-before",
+      "writer-run",
+      "transcript-read",
+      "lifecycle-read",
+      "entry-after",
+    ]);
   } finally {
     releaseWriter.resolve();
-    await Promise.allSettled([writer, transcriptRead, lifecycleRead]);
+    await Promise.allSettled([writer, transcriptRead, lifecycleRead, entryAfter]);
   }
 });
