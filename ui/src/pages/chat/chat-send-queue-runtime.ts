@@ -3,10 +3,6 @@ import {
   GatewayProtocolRequestTimeoutError,
 } from "@openclaw/gateway-client/browser";
 import {
-  isGatewayRestartUnavailableError,
-  isGatewaySuspendUnavailableError,
-} from "../../../../packages/gateway-protocol/src/restart-unavailable.ts";
-import {
   GatewayRequestError,
   resolveGatewayErrorDetailCode,
 } from "../../api/gateway-connect-errors.ts";
@@ -24,12 +20,17 @@ import type { QueuedChatSendOptions, QueuedChatSendResult } from "./chat-outbox-
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
 import { CHAT_OUTBOX_RETRY_DEFAULT_MS, retryableGatewayDelayMs } from "./chat-outbox-retry.ts";
 import { readQueuedMessageById, updateQueuedMessage } from "./chat-queue.ts";
-import { isActiveLeafChangedError, isChatSessionBusyError } from "./chat-send-ack.ts";
+import {
+  isActiveLeafChangedError,
+  isChatSessionBusyError,
+  isExpectedGatewayWait,
+} from "./chat-send-ack.ts";
 import { restoreRejectedChatDelivery } from "./chat-send-composer.ts";
 import type { ChatHost } from "./chat-send-contract.ts";
 import {
   deliveryStateWriter,
   queuedChatRejectionState,
+  queuedChatRetriesSpent,
   updateQueuedSendItem,
 } from "./chat-send-queue-state.ts";
 import {
@@ -53,7 +54,7 @@ export function settleQueuedChatSendFailure(
   err: unknown,
   options: QueuedChatSendOptions | undefined,
   scope: StoredChatOutboxScope,
-  scheduleRetry: (delayMs: number) => void,
+  scheduleRetry: (delayMs: number, expectedWait?: boolean) => void,
   {
     finishSending,
     isVisible,
@@ -150,6 +151,9 @@ export function settleQueuedChatSendFailure(
   const safelyRejected = failedBeforeTransport || retryDelayMs !== null;
   const rejectedRetry =
     safelyRejected && queued.retryLifecycleRevision !== undefined && !queued.sendAttempts;
+  const retriesSpent = retryDelayMs !== null && queuedChatRetriesSpent(host, scope, queued, err);
+  const expectedWait = isExpectedGatewayWait(err);
+  const waitingState = retriesSpent ? "held" : "waiting-reconnect";
   if (recoverable && !rejectedRetry) {
     if (!readQueuedMessageById(host, id)) {
       finishSending();
@@ -168,14 +172,14 @@ export function settleQueuedChatSendFailure(
         const waiting = updateQueuedSendItem(host, storageMode, id, (item) => ({
           ...item,
           ...rollbackAttempt,
-          sendError: undefined,
-          sendState: "waiting-reconnect",
+          sendError: retriesSpent ? error : undefined,
+          sendState: waitingState,
         }));
         if (!waiting) {
           return storageFailed();
         }
-        if (retryDelayMs !== null) {
-          scheduleRetry(retryDelayMs);
+        if (retryDelayMs !== null && !retriesSpent) {
+          scheduleRetry(retryDelayMs, expectedWait);
         }
       }
       if (restore) {
@@ -187,15 +191,11 @@ export function settleQueuedChatSendFailure(
     if (awaitingIdle && options?.retryGuard) {
       options.retryGuard.awaitingIdle = true;
     }
-    const expectedWait =
-      awaitingIdle ||
-      isGatewayRestartUnavailableError(err) ||
-      isGatewaySuspendUnavailableError(err);
     const waiting = updateQueuedMessage(host, id, (item) => ({
       ...item,
       ...rollbackAttempt,
       sendError: expectedWait ? undefined : error,
-      sendState: "waiting-reconnect",
+      sendState: waitingState,
     }));
     if (!waiting) {
       const restore = failedBeforeTransport && restoreComposer();
@@ -204,6 +204,10 @@ export function settleQueuedChatSendFailure(
         return "failed";
       }
       return storageFailed();
+    }
+    if (retriesSpent) {
+      reportFailure(error, { inline: true });
+      return "pending";
     }
     if (!expectedWait && isVisible()) {
       setChatError(
@@ -214,7 +218,7 @@ export function settleQueuedChatSendFailure(
       );
     }
     if (retryDelayMs !== null) {
-      scheduleRetry(retryDelayMs);
+      scheduleRetry(retryDelayMs, expectedWait);
     }
     return "pending";
   }

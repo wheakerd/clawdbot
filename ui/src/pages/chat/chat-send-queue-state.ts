@@ -7,6 +7,10 @@ import {
   hasValidQueuedRoutingSessionKey,
   sameQueuedDeliveryDestination,
 } from "../../lib/chat/outbox-store-codec.ts";
+import {
+  storedChatOutboxScopeKey,
+  type StoredChatOutboxScope,
+} from "../../lib/chat/outbox-store-scope.ts";
 import { isSessionAwaitingResult } from "../../lib/session-run-state.ts";
 import { visibleDeliverySessionMatches } from "../../lib/sessions/navigation.ts";
 import { captureChatConnectionOwner } from "./chat-connection-owner.ts";
@@ -28,6 +32,7 @@ import type {
   QueuedChatStorageMode,
 } from "./chat-outbox-drain.ts";
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
+import { chatOutboxRetryLimitReached } from "./chat-outbox-retry.ts";
 import {
   chatProviderReviewRow,
   storedChatProviderReviewRow,
@@ -35,6 +40,7 @@ import {
 } from "./chat-provider-review.ts";
 import { parkedChatQueueRows } from "./chat-queue-pause.ts";
 import { readQueuedMessageById, updateQueuedMessage } from "./chat-queue.ts";
+import { isExpectedGatewayWait } from "./chat-send-ack.ts";
 import { restoreRejectedChatDelivery } from "./chat-send-composer.ts";
 import type { ChatHost } from "./chat-send-contract.ts";
 import { reconnectSafeQueuedSendState } from "./chat-send-eligibility.ts";
@@ -81,6 +87,18 @@ export function queuedChatRejectionState(item: ChatQueueItem): "held" | "failed"
   return item.retryLifecycleRevision !== undefined && hasAttemptedChatDelivery(item)
     ? "held"
     : "failed";
+}
+
+export function queuedChatRetriesSpent(
+  host: ChatHost,
+  scope: StoredChatOutboxScope,
+  item: ChatQueueItem,
+  err: unknown,
+): boolean {
+  if (!host.client || item.sendAttempts || isExpectedGatewayWait(err)) {
+    return false;
+  }
+  return chatOutboxRetryLimitReached(host.client, storedChatOutboxScopeKey(scope));
 }
 
 export function resolveQueuedChatLeaf(

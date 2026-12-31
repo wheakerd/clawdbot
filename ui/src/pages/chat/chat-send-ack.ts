@@ -1,6 +1,10 @@
 import { asPositiveSafeInteger } from "@openclaw/normalization-core/number-coercion";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
+import {
+  isGatewayRestartUnavailableError,
+  isGatewaySuspendUnavailableError,
+} from "../../../../packages/gateway-protocol/src/restart-unavailable.ts";
 import { isPreAdmissionRetryStopReason } from "../../../../src/shared/chat-send-ack-status.js";
 import { GatewayRequestError } from "../../api/gateway-connect-errors.ts";
 import { t } from "../../i18n/index.ts";
@@ -32,6 +36,14 @@ export function isChatSessionBusyError(err: unknown): err is GatewayRequestError
   return (
     err instanceof GatewayRequestError &&
     asOptionalRecord(err.details)?.reason === CHAT_SESSION_BUSY_ERROR_REASON
+  );
+}
+
+export function isExpectedGatewayWait(err: unknown): boolean {
+  return (
+    isChatSessionBusyError(err) ||
+    isGatewayRestartUnavailableError(err) ||
+    isGatewaySuspendUnavailableError(err)
   );
 }
 

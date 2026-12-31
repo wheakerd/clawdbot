@@ -140,6 +140,7 @@ export function scheduleStoredChatOutboxRetry(
   delayMs: number,
   dependencies: ChatOutboxDrainDependencies,
   guard?: RetryGuard,
+  expectedWait?: boolean,
 ) {
   const key = storedChatOutboxScopeKey(scope);
   scheduleChatOutboxRetry(
@@ -148,6 +149,7 @@ export function scheduleStoredChatOutboxRetry(
     delayMs,
     (owner) => void scheduleStoredChatOutboxDrain(owner, scope, dependencies),
     guard,
+    expectedWait,
   );
 }
 
@@ -265,7 +267,8 @@ async function reconcileStoredChatOutboxHead(
     item,
     client,
     isCurrent,
-    (delayMs: number) => scheduleStoredChatOutboxRetry(host, outbox, delayMs, dependencies),
+    (delayMs, expectedWait) =>
+      scheduleStoredChatOutboxRetry(host, outbox, delayMs, dependencies, undefined, expectedWait),
     ownsOfflineDelivery,
     description,
   );

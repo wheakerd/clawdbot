@@ -12,6 +12,7 @@ import { createTestGatewayClient as clientWithRequest } from "../../test-helpers
 import {
   retryableGatewayError as unavailable,
   gatewayRequestError,
+  suspendingGatewayError,
 } from "../../test-helpers/gateway-errors.test-support.ts";
 import { waitForFast } from "../../test-helpers/wait-for.ts";
 import { makeChatHost, requestCalls, requireRecord } from "./chat-host.test-support.ts";
@@ -19,7 +20,7 @@ import { chatOutboxOwner } from "./chat-outbox-owner.ts";
 import { admitHostQueueItems, idleChatHistory } from "./chat-outbox-recovery.test-support.ts";
 import { markQueuedChatSendsWaitingForReconnect } from "./chat-queue-reconnect.ts";
 import { updateQueuedMessage } from "./chat-queue.ts";
-import { resumeStoredChatOutboxes } from "./chat-send-actions.ts";
+import { resumeStoredChatOutboxes, retryQueuedChatMessage } from "./chat-send-actions.ts";
 import { handleSendChat } from "./chat-send-submit.ts";
 import { useChatSendBrowserFixture } from "./outbox-browser.test-support.ts";
 useChatSendBrowserFixture();
@@ -312,6 +313,59 @@ describe("transient outbox delivery recovery", () => {
       expect(send).toHaveBeenCalledTimes(2);
       expectDrained(host);
       expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    },
+  );
+
+  it.each(["chat.send", "chat.history"] as const)(
+    "offers Retry once %s keeps rejecting, then sends each input once in order",
+    async (method) => {
+      const rejection = unavailable("Chat history is rebuilding. Try again shortly.");
+      let rebuilding = true;
+      let expectedWaits = 12;
+      const attempt = vi.fn();
+      const reject = () => {
+        if (expectedWaits-- > 0) {
+          throw suspendingGatewayError();
+        }
+        attempt();
+        throw rejection;
+      };
+      const accepted: unknown[] = [];
+      const host = makeChatHost({
+        chatMessage: "first input",
+        requestHandlers: {
+          "chat.history": () => {
+            if (rebuilding && method === "chat.history") {
+              reject();
+            }
+            return idleChatHistory();
+          },
+          "chat.send": (params: unknown) => {
+            if (rebuilding) {
+              reject();
+            }
+            accepted.push(requireRecord(params, "accepted send").message);
+            return { runId: started(params).runId, status: "ok" };
+          },
+        },
+      });
+      useFakeClock();
+      await handleSendChat(host);
+      host.chatMessage = "second input";
+      await handleSendChat(host);
+
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(host.chatQueue).toMatchObject([
+        { text: "first input", sendState: "held", sendError: rejection.message },
+        { text: "second input", sendState: "waiting-idle" },
+      ]);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(attempt).toHaveBeenCalledTimes(11);
+
+      rebuilding = false;
+      await retryQueuedChatMessage(host, host.chatQueue[0]!.id, { source: "user" });
+      await waitForFast(() => expectDrained(host));
+      expect(accepted).toEqual(["first input", "second input"]);
     },
   );
 

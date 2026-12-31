@@ -761,13 +761,14 @@ export async function sendPreparedChatQueueItem(
           err,
           options,
           scope,
-          (retryDelayMs) =>
+          (retryDelayMs, expectedWait) =>
             scheduleStoredChatOutboxRetry(
               host,
               scope,
               retryDelayMs,
               chatOutboxDrainDependencies,
               options?.retryGuard,
+              expectedWait,
             ),
           { finishSending, isVisible, presentationSessionKey },
         );

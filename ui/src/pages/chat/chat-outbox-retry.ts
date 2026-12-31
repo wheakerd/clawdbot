@@ -17,12 +17,13 @@ type RetryTimer = {
 };
 
 type RetryState = {
-  attempts: Map<string, number>;
+  attempts: Map<string, { total: number; rejected: number }>;
   timers: Map<string, RetryTimer>;
 };
 
 export const CHAT_OUTBOX_RETRY_DEFAULT_MS = 500;
 const RETRY_MAX_MS = 30_000;
+const RETRY_LIMIT = 10;
 const retryStates = new WeakMap<GatewayBrowserClient, RetryState>();
 
 function retryState(client: GatewayBrowserClient): RetryState {
@@ -46,12 +47,17 @@ export function retryableGatewayDelayMs(err: unknown): number | null {
   return Math.min(Math.max(err.retryAfterMs ?? CHAT_OUTBOX_RETRY_DEFAULT_MS, 100), RETRY_MAX_MS);
 }
 
+export function chatOutboxRetryLimitReached(client: GatewayBrowserClient, key: string): boolean {
+  return (retryState(client).attempts.get(key)?.rejected ?? 0) >= RETRY_LIMIT;
+}
+
 export function scheduleChatOutboxRetry(
   host: ChatHost,
   key: string,
   delayMs: number,
   wake: (host: ChatHost) => void,
   guard?: RetryGuard,
+  expectedWait = false,
 ): void {
   const client = host.client;
   if (!host.connected || !client) {
@@ -61,12 +67,16 @@ export function scheduleChatOutboxRetry(
   if (state.timers.has(key)) {
     return;
   }
-  const attempt = (state.attempts.get(key) ?? 0) + 1;
+  const previous = state.attempts.get(key);
+  const attempt = (previous?.total ?? 0) + 1;
   const retryDelayMs = computeBackoff(
     { initialMs: delayMs, maxMs: RETRY_MAX_MS, factor: 2, jitter: 0 },
     attempt,
   );
-  state.attempts.set(key, attempt);
+  state.attempts.set(key, {
+    total: attempt,
+    rejected: (previous?.rejected ?? 0) + (expectedWait ? 0 : 1),
+  });
   const retry: RetryTimer = {
     timer: setTimeout(() => {
       state.timers.delete(key);
