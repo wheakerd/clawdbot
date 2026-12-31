@@ -21,6 +21,7 @@ import { makeChatHost, requestCalls, requireRecord } from "./chat-host.test-supp
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
 import { markQueuedChatSendsWaitingForReconnect } from "./chat-queue-reconnect.ts";
 import { resumeStoredChatOutboxes, retryQueuedChatMessage } from "./chat-send-actions.ts";
+import { syncChatSending } from "./chat-send-state.ts";
 import { handleSendChat } from "./chat-send-submit.ts";
 import { persistChatComposerState } from "./composer-draft-storage.ts";
 import { admitStoredChatComposerQueueItemResult } from "./composer-queue-persistence.ts";
@@ -98,6 +99,10 @@ it.each(["retained", "recreated"] as const)(
       { text: "Synthetic retained input", sendState: "waiting-reconnect" },
     ]);
     recoveryReady.mockReturnValue(false);
+    const queued = target.chatQueue;
+    target.hello!.auth.recoveryScope = target.client!.recoveryScope;
+    syncChatSending(target);
+    expect(target.chatQueue).toBe(queued);
     await resumeStoredChatOutboxes(target);
     expect(requestCalls(host.request, "chat.send")).toHaveLength(1);
     recoveryReady.mockReturnValue(true);
