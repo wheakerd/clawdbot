@@ -169,6 +169,15 @@ describe("chat pane Stop intent", () => {
     await vi.waitFor(() => expect(state.chatStopIntent).toBeUndefined());
   });
 
+  it("allows a broader session Stop while an exact Stop is pending", async () => {
+    const { state, session, request } = createStopFixture();
+    const exact = handleAbortChat(state, { preserveDraft: true });
+    session.activeRunIds = ["original-run", "second-run"];
+    const stop = () => handleAbortChat(state, { scope: "session", preserveDraft: true });
+    await Promise.all([exact, stop(), stop()]);
+    expect(request.mock.calls.map(([method]) => method)).toEqual(["chat.abort", "sessions.abort"]);
+  });
+
   it("replays the exact offline Stop even while another turn is stopping", async () => {
     const fixture = createStopFixture();
     fixture.disconnect();

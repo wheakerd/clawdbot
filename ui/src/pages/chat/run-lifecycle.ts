@@ -387,7 +387,7 @@ async function abortChatRun(
   if (!client || !state.connected) {
     return false;
   }
-  if (isChatStopping(state)) {
+  if (isChatStopping(state) && (!scope || state.chatStopIntent?.activeRunIds)) {
     return false;
   }
   const captured = currentChatAbortIntent(state, client, scope);
