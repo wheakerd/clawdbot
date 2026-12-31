@@ -81,6 +81,7 @@ import {
 } from "./session-source-authority.js";
 import { resolveSessionStorePathForScope } from "./session-store-path.js";
 import { captureSessionWriteCaller } from "./session-write-caller.js";
+import { collectSessionEntryLookupKeys } from "./store-entry.js";
 import type { InternalSessionEntry as SessionEntry } from "./types.js";
 import { mergeSessionEntry } from "./types.js";
 
@@ -481,6 +482,18 @@ async function patchSqliteSessionEntrySnapshot(
       return result.entry;
     });
   const sourceAssertion = options.workerGuard?.source;
+  const writeSessionKeys =
+    useWorker && !params.sharedWriteReserved && !sourceAssertion?.nativeSource
+      ? params.selection.kind === "entry"
+        ? collectSessionEntryLookupKeys(params.selection.sessionKey)
+        : [
+            ...new Set(
+              [params.selection.target.canonicalKey, ...params.selection.target.storeKeys].flatMap(
+                (key) => collectSessionEntryLookupKeys(key),
+              ),
+            ),
+          ]
+      : undefined;
   const pendingCommit = runExclusiveSqliteSessionWrite(
     resolved,
     async () => {
@@ -615,6 +628,7 @@ async function patchSqliteSessionEntrySnapshot(
       ? "foreground-reentrant"
       : "foreground",
     options.signal,
+    writeSessionKeys,
   );
   let committed: SessionEntry | null;
   try {

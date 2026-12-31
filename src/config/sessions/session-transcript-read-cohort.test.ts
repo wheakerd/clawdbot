@@ -178,4 +178,46 @@ describe("readSessionTranscriptCohort optimistic fast path", () => {
         await closeOpenClawAgentDatabaseByPathAsync(dbPath, "main");
       }
     }));
+
+  it("bypasses exclusive write admission when only another session holds a scoped write", () =>
+    withOpenClawTestState({ label: "cohort-other-session-write" }, async (state) => {
+      const dbPath = path.join(state.agentDir("main"), "openclaw-agent.sqlite");
+      const database = { agentId: "main", path: dbPath, env: process.env };
+      openOpenClawAgentDatabase(database);
+      await closeOpenClawAgentDatabaseByPathAsync(dbPath, "main");
+
+      const writerEntered = createDeferred();
+      const releaseWriter = createDeferred();
+      const writer = writeAdmission.runOpenClawAgentWorkerWrite(
+        database,
+        async () => {
+          writerEntered.resolve();
+          await releaseWriter.promise;
+        },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "transcript-only",
+        ["agent:main:dashboard:sess-other"],
+      );
+      await writerEntered.promise;
+      try {
+        using admitSpy = vi.spyOn(writeAdmission, "runOpenClawAgentPreparedWriteAdmission");
+        const result = await readSessionTranscriptCohort(
+          database,
+          { sessionId: "sess-a", sessionKey: "agent:main:dashboard:sess-a" },
+          async () => "snapshot-a",
+          (value) => value.toUpperCase(),
+          () => {},
+          undefined,
+          "history.model-context",
+        );
+        expect(result).toBe("SNAPSHOT-A");
+        expect(admitSpy).not.toHaveBeenCalled();
+      } finally {
+        releaseWriter.resolve();
+        await writer;
+      }
+    }));
 });

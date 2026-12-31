@@ -35,6 +35,7 @@ import {
   settleSessionWorkerReceipt,
   type SessionWorkerReceiptAdmission,
 } from "./session-worker-receipt.js";
+import { collectSessionEntryLookupKeys } from "./store-entry.js";
 import { captureSessionTranscriptStorageEnvironment } from "./transcript-target-binding.js";
 
 export type PendingInputScope = SessionAccessScope & {
@@ -138,6 +139,7 @@ export async function preparePendingInputStore(
       throw new Error("Pending input database owner has closed");
     }
   };
+  const sessionKeys = collectSessionEntryLookupKeys(resolved.sessionKey);
   const prepareExistingWorker = async () => {
     const assertOwner = () => {
       assertLifetimeCurrent();
@@ -151,6 +153,19 @@ export async function preparePendingInputStore(
       async (execution, source) => {
         await execution.runExisting(source, async () => true);
       },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "write",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      sessionKeys,
     );
     assertOwner();
   };
@@ -264,6 +279,19 @@ export async function preparePendingInputStore(
               }
               return result;
             },
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            "write",
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            sessionKeys,
           );
         })(),
       );
@@ -426,6 +454,14 @@ export async function preparePendingInputStore(
             undefined,
             undefined,
             (facts) => checkGrant("transaction", facts),
+            undefined,
+            undefined,
+            "write",
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            sessionKeys,
           );
         })(),
       );

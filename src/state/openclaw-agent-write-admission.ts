@@ -29,6 +29,8 @@ import { getChildLogger } from "../logging/logger.js";
 import { createDeferredCore } from "../shared/deferred.js";
 import { runStoreWriterAcquisitions } from "../shared/store-writer-acquisitions.js";
 import {
+  hasActiveStoreWriter,
+  hasConflictingStoreWriter,
   isActiveStoreWriter,
   runQueuedStoreWrite,
   waitForStoreWriterDrain,
@@ -49,6 +51,40 @@ type ReservationTiming = AgentDatabaseWriteTiming & {
 };
 
 const MAX_BACKGROUND_DEFERRAL_MS = 5_000;
+const WHOLE_STORE_READ_KEYS = ["transcript", "board"] as const;
+
+function encodeSessionScopeKeys(sessionKeys?: readonly string[]): string[] | undefined {
+  if (!sessionKeys?.length) {
+    return undefined;
+  }
+  return [...new Set(sessionKeys.map((key) => `session:${key}`))];
+}
+
+function resolveWriterQueueKeys(
+  concurrentBoardReads?: "transcript-only",
+  sessionKeys?: readonly string[],
+): string[] | undefined {
+  const encoded = encodeSessionScopeKeys(sessionKeys);
+  if (encoded) {
+    return concurrentBoardReads === "transcript-only"
+      ? ["transcript", ...encoded]
+      : ["transcript", "board", ...encoded];
+  }
+  return concurrentBoardReads === "transcript-only" ? ["transcript"] : undefined;
+}
+
+function mergeReadSessionKeys(
+  existing: readonly string[] | undefined,
+  incoming: readonly string[] | undefined,
+): readonly string[] | undefined {
+  if (existing === undefined || incoming === undefined) {
+    return undefined;
+  }
+  if (existing.length === 0 || incoming.length === 0) {
+    return [];
+  }
+  return [...new Set([...existing, ...incoming])];
+}
 
 export type AgentBackgroundWriteBudget = { deferredMs: number };
 
@@ -84,18 +120,38 @@ function acquireAgentDatabaseWriter<T, Prepared>(
 }
 
 function currentHolder(storePath: string) {
-  return admission.queues.get(storePath)?.holders?.at(-1)?.timing;
+  const holders = admission.queues.get(storePath)?.holders;
+  if (!holders?.length) {
+    return undefined;
+  }
+  for (let index = holders.length - 1; index >= 0; index--) {
+    const timing = holders[index]!.timing;
+    if (timing.worker || timing.operation !== "ordered-read") {
+      return timing;
+    }
+  }
+  return holders.at(-1)?.timing;
+}
+
+function hasActiveWorkerHolder(storePath: string): boolean {
+  return (
+    admission.queues.get(storePath)?.holders?.some((entry) => Boolean(entry.timing.worker)) ?? false
+  );
 }
 
 export function hasActiveOpenClawAgentWriteReservation(
   options: OpenClawAgentDatabaseOptions,
+  sessionKeys?: readonly string[],
 ): boolean {
   const pathname = resolveOpenClawAgentSqlitePath(options);
   const canonicalPath = getSqliteDatabaseAdmissionSourceForPath(pathname)?.canonicalPath;
+  const encoded = encodeSessionScopeKeys(sessionKeys);
+  const scopeKeys = encoded ? new Set(encoded) : undefined;
   return (
     admission.acquisition !== undefined ||
-    admission.queues.has(pathname) ||
-    (canonicalPath !== undefined && admission.queues.has(canonicalPath))
+    hasConflictingStoreWriter(admission.queues, pathname, scopeKeys) ||
+    (canonicalPath !== undefined &&
+      hasConflictingStoreWriter(admission.queues, canonicalPath, scopeKeys))
   );
 }
 
@@ -103,7 +159,7 @@ export function holdsOpenClawAgentWriteAdmission(options: OpenClawAgentDatabaseO
   const pathname = resolveOpenClawAgentSqlitePath(options);
   const canonicalPath = getSqliteDatabaseAdmissionSourceForPath(pathname)?.canonicalPath;
   return [pathname, canonicalPath].some(
-    (storePath) => storePath !== undefined && isActiveStoreWriter(admission.queues, storePath),
+    (storePath) => storePath !== undefined && hasActiveStoreWriter(admission.queues, storePath),
   );
 }
 
@@ -228,6 +284,7 @@ export function runOpenClawAgentWriteAdmission<T>(
   signal?: AbortSignal,
   caller?: DirectReservationCaller,
   concurrentBoardReads?: "transcript-only",
+  sessionKeys?: readonly string[],
 ): Promise<T> {
   return runOpenClawAgentPathWriteAdmission(
     resolveOpenClawAgentSqlitePath(options),
@@ -237,6 +294,7 @@ export function runOpenClawAgentWriteAdmission<T>(
     signal,
     caller,
     concurrentBoardReads,
+    sessionKeys,
   );
 }
 
@@ -314,6 +372,7 @@ export function runOpenClawAgentPathWriteAdmission<T>(
   signal?: AbortSignal,
   caller?: DirectReservationCaller,
   concurrentBoardReads?: "transcript-only",
+  sessionKeys?: readonly string[],
 ): Promise<T> {
   return runAgentDatabasePathWriteAdmission(
     pathname,
@@ -323,6 +382,9 @@ export function runOpenClawAgentPathWriteAdmission<T>(
     signal,
     caller,
     concurrentBoardReads,
+    false,
+    undefined,
+    sessionKeys,
   );
 }
 
@@ -336,9 +398,14 @@ async function runAgentDatabasePathWriteAdmission<T>(
   concurrentBoardReads?: "transcript-only",
   worker = false,
   preparedIdentity?: DatabasePathIdentity,
+  sessionKeys?: readonly string[],
+  sharedKeys?: readonly string[],
 ): Promise<T> {
   const sharedWorker = worker && canShareSqliteDatabaseAdmissions();
   const admitted = getSqliteDatabaseAdmissionIdentityForPath(pathname);
+  const queueKeys = sharedKeys
+    ? undefined
+    : resolveWriterQueueKeys(concurrentBoardReads, sessionKeys);
   let retained =
     canShareSqliteDatabaseAdmissions() &&
     admitted &&
@@ -367,7 +434,12 @@ async function runAgentDatabasePathWriteAdmission<T>(
         throw new Error("Agent database target changed before write admission");
       }
     };
-    observeBlockingWriter(storePath, observed);
+    if (
+      !sharedKeys ||
+      hasConflictingStoreWriter(admission.queues, storePath, new Set(sharedKeys))
+    ) {
+      observeBlockingWriter(storePath, observed);
+    }
     return runWithSqliteDatabaseAdmissionTurn(
       [pathname],
       () =>
@@ -375,8 +447,9 @@ async function runAgentDatabasePathWriteAdmission<T>(
           queues: admission.queues,
           storePath,
           label: "agent database write admission",
-          keys: concurrentBoardReads ? ["transcript"] : undefined,
-          reentrant: reentrant && !currentHolder(storePath)?.worker,
+          keys: queueKeys,
+          sharedKeys,
+          reentrant: reentrant && !hasActiveWorkerHolder(storePath),
           fn: async () => {
             const queue = admission.queues.get(storePath)!;
             const holders = (queue.holders ??= []);
@@ -457,15 +530,21 @@ async function runAgentDatabasePathWriteAdmission<T>(
       pathname,
       timing,
       (observed) => {
-        observeBlockingWriter(pathname, observed);
+        if (
+          !sharedKeys ||
+          hasConflictingStoreWriter(admission.queues, pathname, new Set(sharedKeys))
+        ) {
+          observeBlockingWriter(pathname, observed);
+        }
         const reentrantIdentity =
           reentrant &&
           retained &&
-          !currentHolder(retained.identity.canonicalPath)?.worker &&
+          !hasActiveWorkerHolder(retained.identity.canonicalPath) &&
           isActiveStoreWriter(
             admission.queues,
             retained.identity.canonicalPath,
-            concurrentBoardReads ? new Set(["transcript"]) : undefined,
+            queueKeys ? new Set(queueKeys) : undefined,
+            sharedKeys ? new Set(sharedKeys) : undefined,
           )
             ? retained.identity
             : undefined;
@@ -494,6 +573,7 @@ export async function runOpenClawAgentWorkerWrite<T>(
   priority?: "background" | AgentBackgroundWriteBudget,
   caller?: WorkerReservationCaller,
   concurrentBoardReads?: "transcript-only",
+  sessionKeys?: readonly string[],
 ): Promise<T> {
   const budget = priority === "background" ? { deferredMs: 0 } : priority;
   if (budget && budget.deferredMs < MAX_BACKGROUND_DEFERRAL_MS) {
@@ -503,7 +583,7 @@ export async function runOpenClawAgentWorkerWrite<T>(
       const remaining = MAX_BACKGROUND_DEFERRAL_MS - budget.deferredMs;
       if (
         remaining <= 0 ||
-        (!currentHolder(storePath)?.worker && isActiveStoreWriter(admission.queues, storePath))
+        (!hasActiveWorkerHolder(storePath) && hasActiveStoreWriter(admission.queues, storePath))
       ) {
         break;
       }
@@ -536,6 +616,8 @@ export async function runOpenClawAgentWorkerWrite<T>(
         undefined,
         concurrentBoardReads,
         true,
+        undefined,
+        sessionKeys,
       ),
     caller,
     worker,
@@ -563,7 +645,7 @@ export function runOpenClawAgentBoardReadAdmission<T>(
             storePath: identity.canonicalPath,
             label: "agent database board read admission",
             keys: ["board"],
-            reentrant: !currentHolder(identity.canonicalPath)?.worker,
+            reentrant: !hasActiveWorkerHolder(identity.canonicalPath),
             fn: run,
           }),
         [],
@@ -576,16 +658,35 @@ export function runOpenClawAgentBoardReadAdmission<T>(
 }
 
 export async function runOpenClawAgentWriteAdmissions<T>(
-  options: readonly (OpenClawAgentDatabaseOptions & { readIdentity?: DatabasePathIdentity })[],
+  options: readonly (OpenClawAgentDatabaseOptions & {
+    readIdentity?: DatabasePathIdentity;
+    readSessionKeys?: readonly string[];
+  })[],
   run: () => Promise<T> | T,
   signal?: AbortSignal,
 ): Promise<T> {
   signal?.throwIfAborted();
-  const requested = new Map(
-    options.map((option) => [resolveOpenClawAgentSqlitePath(option), option]),
-  );
+  type BatchOption = OpenClawAgentDatabaseOptions & {
+    readIdentity?: DatabasePathIdentity;
+    readSessionKeys?: readonly string[];
+  };
+  const requested = new Map<string, BatchOption>();
+  for (const option of options) {
+    const pathname = resolveOpenClawAgentSqlitePath(option);
+    const existing = requested.get(pathname);
+    requested.set(
+      pathname,
+      existing
+        ? {
+            ...option,
+            readIdentity: existing.readIdentity ?? option.readIdentity,
+            readSessionKeys: mergeReadSessionKeys(existing.readSessionKeys, option.readSessionKeys),
+          }
+        : option,
+    );
+  }
   const inherited = [...admission.queues.keys()].filter((pathname) =>
-    isActiveStoreWriter(admission.queues, pathname),
+    hasActiveStoreWriter(admission.queues, pathname),
   );
   const identities = new Map<string, DatabasePathIdentity>();
   const missing: string[] = [];
@@ -616,22 +717,33 @@ export async function runOpenClawAgentWriteAdmissions<T>(
       const representatives = new Map(
         inherited.map((pathname) => [physicalKey(pathname), pathname]),
       );
-      const physical = new Map<
-        string,
-        OpenClawAgentDatabaseOptions & { readIdentity?: DatabasePathIdentity }
-      >();
+      const physical = new Map<string, BatchOption>();
       for (const [pathname, option] of selected) {
         const identity = physicalKey(pathname);
         const representative = representatives.get(identity) ?? pathname;
         representatives.set(identity, representative);
-        physical.set(representative, { ...option, path: representative });
+        const existing = physical.get(representative);
+        physical.set(
+          representative,
+          existing
+            ? {
+                ...option,
+                path: representative,
+                readIdentity: existing.readIdentity ?? option.readIdentity,
+                readSessionKeys: mergeReadSessionKeys(
+                  existing.readSessionKeys,
+                  option.readSessionKeys,
+                ),
+              }
+            : { ...option, path: representative },
+        );
       }
       selected = physical;
     }
     const paths = [...selected.keys()].toSorted();
     const conflicting = paths.find(
       (pathname) =>
-        inherited.includes(pathname) && (paths.length !== 1 || currentHolder(pathname)?.worker),
+        inherited.includes(pathname) && (paths.length !== 1 || hasActiveWorkerHolder(pathname)),
     );
     if (conflicting !== undefined) {
       const holder = currentHolder(conflicting);
@@ -670,6 +782,12 @@ export async function runOpenClawAgentWriteAdmissions<T>(
             ? Promise.resolve().then(run)
             : observeWriteAdmission("ordered-read", pathname, undefined, (timing) => {
                 const option = selected.get(pathname)!;
+                const sharedKeys =
+                  option.readSessionKeys === undefined
+                    ? undefined
+                    : option.readSessionKeys.length > 0
+                      ? encodeSessionScopeKeys(option.readSessionKeys)
+                      : WHOLE_STORE_READ_KEYS;
                 if (!option.readIdentity) {
                   return runAgentDatabasePathWriteAdmission(
                     pathname,
@@ -681,16 +799,24 @@ export async function runOpenClawAgentWriteAdmissions<T>(
                     undefined,
                     false,
                     captured.get(pathname),
+                    undefined,
+                    sharedKeys,
                   );
                 }
                 if (option.readIdentity.canonicalPath !== pathname) {
                   throw new Error("Prepared session read lost its physical FIFO target");
                 }
-                observeBlockingWriter(pathname, timing);
+                if (
+                  !sharedKeys ||
+                  hasConflictingStoreWriter(admission.queues, pathname, new Set(sharedKeys))
+                ) {
+                  observeBlockingWriter(pathname, timing);
+                }
                 return runQueuedStoreWrite({
                   queues: admission.queues,
                   storePath: pathname,
                   label: "agent database ordered read admission",
+                  sharedKeys,
                   reentrant: true,
                   fn: next,
                   timing,

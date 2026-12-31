@@ -17,6 +17,7 @@ import {
   captureSessionActorStorageOwner,
   runWithSessionActorStorage,
 } from "./session-actor-storage-binding.js";
+import { collectSessionEntryLookupKeys } from "./store-entry.js";
 
 export async function runSessionActorCommand<Value>(
   actor: SessionActor,
@@ -40,6 +41,8 @@ export async function runSessionActorCommand<Value>(
         undefined,
         undefined,
         "session-actor.command",
+        undefined,
+        collectSessionEntryLookupKeys(actor.target.sessionKey),
       )
     : run());
 }

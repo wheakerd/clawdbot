@@ -87,6 +87,7 @@ export async function withSessionEntryWorker<T>(
   concurrentBoardReads?: "transcript-only",
   workspaceEvidence?: AgentDatabaseRequestExecutionSource["workspaceEvidence"],
   readCustody?: AgentDatabaseRequestExecutionSource["readCustody"],
+  sessionKeys?: readonly string[],
 ): Promise<T> {
   let execution: OpenClawAgentDatabaseExecution;
   let captured: Promise<Result<OpenClawAgentDatabaseExecution, unknown>>;
@@ -255,6 +256,10 @@ export async function withSessionEntryWorker<T>(
         },
         undefined,
         signal,
+        undefined,
+        undefined,
+        undefined,
+        sessionKeys,
       );
       if (!opened.opened) {
         throw new Error("Session database disappeared before preparation");
@@ -294,6 +299,7 @@ export async function withSessionEntryWorker<T>(
             undefined,
             undefined,
             concurrentBoardReads,
+            sessionKeys,
           );
     outcome = { ok: true, value };
   } catch (error) {

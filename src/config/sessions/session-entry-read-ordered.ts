@@ -35,6 +35,7 @@ import { sessionStoreLane } from "./session-transcript-worker-resources.js";
 import { withSessionHistoryWorkerDatabase } from "./session-transcript-worker-runtime.js";
 import type { SessionHistoryWorkerDatabase } from "./session-transcript-worker.types.js";
 import { createSessionWorkerExecutionSource } from "./session-worker-execution-source.js";
+import { collectSessionEntryLookupKeys } from "./store-entry.js";
 
 type ReadSessionStore = <T>(
   input: SessionEntryWorkerRead,
@@ -258,7 +259,20 @@ export async function withOrderedSessionEntriesInWorker<T>(
       });
     }
     return runOpenClawAgentWriteAdmissions(
-      selected.map(({ database }) => database),
+      selected.map(({ input: selectedInput, database }) => {
+        const readSessionKeys =
+          !selectedInput.selection && selectedInput.sessionKeys?.length
+            ? [
+                ...new Set([
+                  ...selectedInput.sessionKeys.flatMap((key) => collectSessionEntryLookupKeys(key)),
+                  ...(selectedInput.lifecycleSessionKey
+                    ? collectSessionEntryLookupKeys(selectedInput.lifecycleSessionKey)
+                    : []),
+                ]),
+              ]
+            : [];
+        return { ...database, readSessionKeys };
+      }),
       async () => {
         const assertNativeCurrent = captureSessionEntryNativeMutationWitness(
           selected.map(({ database }) => database),

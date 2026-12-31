@@ -14,6 +14,7 @@ import type {
 import { memorySessionActorOwners } from "./session-actor-memory-owner.js";
 import { createSessionActorReplica } from "./session-actor-replica.js";
 import { createSessionActor } from "./session-actor.js";
+import { collectSessionEntryLookupKeys } from "./store-entry.js";
 
 export async function captureDurableSessionActor(params: {
   database: OpenClawAgentDatabaseOptions & { path: string };
@@ -54,6 +55,7 @@ function bindDurableSessionActor(
       execution.assertCurrent();
     },
   };
+  const sessionKeys = collectSessionEntryLookupKeys(params.target.sessionKey);
   return createSessionActor({
     target: params.target,
     lifetime,
@@ -111,6 +113,7 @@ function bindDurableSessionActor(
           prepared ? concurrentBoardReads : undefined,
           source?.workspaceEvidence,
           source?.readCustody,
+          sessionKeys,
         );
       },
       release: () => execution.release(),
