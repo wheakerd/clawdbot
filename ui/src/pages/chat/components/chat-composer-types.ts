@@ -243,7 +243,7 @@ export type ChatComposerProps = ChatAttachmentControlsProps & {
   onQueueSteer?: (id: string) => void;
   onQueueMove?: (id: string, targetId: string) => void;
   pausedQueueIds?: ReadonlySet<string>;
-  onQueueResume?: () => void;
+  onQueueResume?: () => void | Promise<void>;
   providerPaused?: boolean;
   onQueueClear?: () => void;
   displayQueue?: ChatQueueDisplayItem[];

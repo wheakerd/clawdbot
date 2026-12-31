@@ -1,4 +1,4 @@
-import { For, createMemo, createUniqueId, onSettled } from "solid-js";
+import { For, createMemo, createSignal, createUniqueId, onSettled } from "solid-js";
 import "../../../styles/chat/composer-queue-content.css";
 import { IconButton } from "../../../components/solid/icon-button.tsx";
 import { Icon } from "../../../components/solid/icon.tsx";
@@ -53,7 +53,7 @@ type ChatQueueProps = {
   >;
   onQueueMove?: (id: string, targetId: string) => void;
   pausedQueueIds?: ReadonlySet<string>;
-  onQueueResume?: () => void;
+  onQueueResume?: ChatComposerProps["onQueueResume"];
   onQueueClear?: () => void;
   queuedEdit?: ChatComposerProps["queuedEdit"];
   sendShortcut?: ChatComposerProps["sendShortcut"];
@@ -239,6 +239,16 @@ export function renderChatQueueSolid(props: ChatQueueProps) {
     () => visibleQueue().filter((item) => props.pausedQueueIds?.has(item.id)).length,
   );
   const mixedPause = () => pausedCount() > 0 && pausedCount() < visibleQueue().length;
+  const [resumingId, setResumingId] = createSignal<string>();
+  const resume = async () => {
+    const id = visibleQueue().find((item) => props.pausedQueueIds?.has(item.id))?.id;
+    setResumingId(id);
+    try {
+      await props.onQueueResume?.();
+    } finally {
+      setResumingId((current) => (current === id ? undefined : current));
+    }
+  };
   const globalState = createMemo(() => {
     const head = props.queue.find((item) => item.sendState !== "failed" || item.localCommandName);
     return head?.sendState === "held" && isQueuedSendInlineState(head)
@@ -302,7 +312,7 @@ export function renderChatQueueSolid(props: ChatQueueProps) {
                     disabled={Boolean(resumeBlockedReason())}
                     aria-disabled={resumeBlockedReason() ? "true" : undefined}
                     title={resumeBlockedReason()}
-                    onClick={() => props.onQueueResume?.()}
+                    onClick={() => void resume()}
                   >
                     <Icon name="play" />
                     <span>{t(mixedPause() ? "chat.queue.resumePaused" : "chat.queue.resume")}</span>
@@ -316,6 +326,13 @@ export function renderChatQueueSolid(props: ChatQueueProps) {
               data-chat-queue-global-state={globalState()!.tone}
             >
               {globalState()!.label}
+            </div>
+          ) : resumingId() && visibleQueue().some((item) => item.id === resumingId()) ? (
+            <div class="chat-queue__paused" data-chat-queue-global-state="resuming">
+              <span class="chat-queue__leading">
+                <Icon name="play" />
+              </span>
+              <span class="chat-queue__paused-title">{t("chat.queue.resuming")}</span>
             </div>
           ) : null}
           <div

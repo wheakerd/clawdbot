@@ -247,6 +247,7 @@ const catalog = {
       steer: "Steer",
       steerQueuedMessage: "Steer queued message",
       resume: "Resume",
+      resuming: "Resuming queue…",
       resumePaused: "Resume paused",
       clearPaused: "Clear paused",
       clearPausedQueue: "Clear paused messages",

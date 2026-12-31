@@ -126,9 +126,9 @@ export async function steerQueuedChatMessage(host: ChatHost, id: string): Promis
 
 type ChatQueueMoveResult = "moved" | "rejected" | "noop";
 
-export function resumeChatQueue(host: ChatHost): void {
+export function resumeChatQueue(host: ChatHost): Promise<void> {
   setChatQueuePaused(host, false);
-  void flushChatQueueForEvent(host);
+  return flushChatQueueForEvent(host);
 }
 
 export function clearChatQueue(host: ChatHost): void {
