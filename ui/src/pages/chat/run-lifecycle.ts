@@ -151,7 +151,9 @@ type ChatAbortRunState = ChatAbortTargetState & {
   chatError?: string | null;
   chatRunError?: ChatRunError | null;
   lastLocalTerminalReconcile?: LocalTerminalReconcile | null;
-  refreshCurrentChat?: (options?: { awaitHistory?: boolean }) => Promise<void>;
+  refreshCurrentChat?: (options?: {
+    awaitHistory?: boolean;
+  }) => Promise<void | "refreshed" | { error: string }>;
 };
 
 type TalkStopSettlement = (stoppedRunId: string | null, result: ChatAbortRequestResult) => void;
@@ -297,10 +299,10 @@ function ownsChatAbortIntent(state: ChatAbortRunState, intent: ChatAbortIntent):
   const conversation = resolveUiConversationIdentity(state, state.sessionKey);
   const session = chatAbortTargetSession(state, intent);
   const runIds = chatAbortRunIds(state, intent.activeRunIds ? session?.activeRunIds : undefined);
-  const sameTurn = intent.activeRunIds
+  const covered = intent.activeRunIds;
+  const sameTurn = covered
     ? (!state.chatRunId || state.chatRunId === intent.runId || runIds.includes(state.chatRunId)) &&
-      intent.activeRunIds.length === runIds.length &&
-      intent.activeRunIds.every((id) => runIds.includes(id))
+      runIds.every((id) => covered.includes(id))
     : runIds.length === 1 && runIds[0] === intent.runId;
   const terminal = state.lastLocalTerminalReconcile;
   const terminalConversation = terminal
@@ -355,14 +357,18 @@ async function settleChatAbortResponse(
       }
     } else {
       if (result.refreshHistory && state.connected) {
-        await state.refreshCurrentChat?.({ awaitHistory: true });
+        const refresh = await state.refreshCurrentChat?.({ awaitHistory: true });
         if (
+          refresh &&
           !result.stopped &&
           isChatStopping(state) &&
           state.chatStopIntent === intent &&
           (state.chatRunId || chatAbortTargetSession(state, intent)?.hasActiveRun)
         ) {
-          setChatError(state, t("chat.runControls.noActiveRun"));
+          setChatError(
+            state,
+            refresh === "refreshed" ? t("chat.runControls.noActiveRun") : refresh.error,
+          );
         }
       }
       stopTiming?.finish("ok");

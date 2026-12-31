@@ -125,7 +125,7 @@ describe("chat pane Stop intent", () => {
   it("stops the session like /stop even with a local run and keeps the draft", async () => {
     const fixture = createStopFixture();
     fixture.request.mockResolvedValueOnce({ status: "no-active-run", abortedRunId: null });
-    fixture.state.refreshCurrentChat = vi.fn(async () => {});
+    fixture.state.refreshCurrentChat = vi.fn(async () => "refreshed" as const);
     fixture.callbacks().onAbort?.();
     expect(fixture.state.chatStopIntent?.runId).toBe("original-run");
     await handleAbortChat(fixture.state, { scope: "session", preserveDraft: true });
@@ -137,11 +137,16 @@ describe("chat pane Stop intent", () => {
       userInitiated: true,
     });
     expect(fixture.state.chatMessage).toBe("keep this draft");
+    fixture.request.mockResolvedValueOnce({ status: "no-active-run", abortedRunId: null });
+    fixture.state.refreshCurrentChat = async () => ({ error: "History unavailable" });
+    await handleAbortChat(fixture.state, { scope: "session", preserveDraft: true });
+    expect(fixture.state.lastError).toBe("History unavailable");
   });
 
   it("stops a replacement roster turn while the first Stop is still pending", async () => {
     const { state, session, request, callbacks } = createStopFixture();
     state.chatRunId = null;
+    session.activeRunIds = ["original-run", "finishing-run"];
     state.chatQueue = [
       { id: "pending", text: "Wait", createdAt: 1, sendState: "sending", sendRunId: "pending" },
     ];
@@ -149,6 +154,9 @@ describe("chat pane Stop intent", () => {
     callbacks().onAbort?.();
     expect(request).toHaveBeenCalledOnce();
     state.chatQueue = [];
+    callbacks().onAbort?.();
+    expect(request).toHaveBeenCalledOnce();
+    session.activeRunIds = ["original-run"];
     callbacks().onAbort?.();
     expect(request).toHaveBeenCalledOnce();
     state.chatRunId = "original-run";
