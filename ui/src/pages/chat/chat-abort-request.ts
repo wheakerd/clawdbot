@@ -103,11 +103,11 @@ export function chatAbortRunIds(
   state: ChatAbortTargetState,
   activeRunIds?: readonly string[],
 ): readonly string[] {
+  if (state.chatRunId && !activeRunIds?.includes(state.chatRunId)) {
+    return [state.chatRunId, ...(activeRunIds ?? [])];
+  }
   if (activeRunIds?.length) {
     return activeRunIds;
-  }
-  if (state.chatRunId) {
-    return [state.chatRunId];
   }
   const sending = state.chatQueue?.find((item) => item.sendState === "sending" && item.sendRunId);
   return sending?.sendRunId ? [sending.sendRunId] : [];

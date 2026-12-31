@@ -163,6 +163,9 @@ describe("chat pane Stop intent", () => {
     session.activeRunIds = ["replacement-run"];
     callbacks().onAbort?.();
     expect(request).toHaveBeenCalledTimes(2);
+    session.activeRunIds = ["original-run"];
+    callbacks().onAbort?.();
+    expect(request).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(state.chatStopIntent).toBeUndefined());
   });
 

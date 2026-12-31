@@ -301,8 +301,7 @@ function ownsChatAbortIntent(state: ChatAbortRunState, intent: ChatAbortIntent):
   const runIds = chatAbortRunIds(state, intent.activeRunIds ? session?.activeRunIds : undefined);
   const covered = intent.activeRunIds;
   const sameTurn = covered
-    ? (!state.chatRunId || state.chatRunId === intent.runId || runIds.includes(state.chatRunId)) &&
-      runIds.every((id) => covered.includes(id))
+    ? runIds.every((id) => covered.includes(id))
     : runIds.length === 1 && runIds[0] === intent.runId;
   const terminal = state.lastLocalTerminalReconcile;
   const terminalConversation = terminal
