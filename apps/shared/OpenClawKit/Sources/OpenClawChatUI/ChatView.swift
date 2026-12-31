@@ -1482,12 +1482,21 @@ extension OpenClawChatView {
     }
 
     #if os(iOS)
-    private func sentMessage(_ item: ChatTranscriptRow.SentMessages.Item) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private struct ChatSentMessageRecipientLine: View {
+        let viewModel: OpenClawChatViewModel
+        let sent: ChatSentMessage
+
+        var body: some View {
             ChatForwardedAttributionLine(
-                source: self.viewModel.recipient(of: item.sent),
+                source: self.viewModel.recipient(of: self.sent),
                 sharingChanges: self.viewModel.forwardedSharingChanges,
                 showsAssistantAvatar: false)
+        }
+    }
+
+    private func sentMessage(_ item: ChatTranscriptRow.SentMessages.Item) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ChatSentMessageRecipientLine(viewModel: self.viewModel, sent: item.sent)
             ChatMessageBubble(
                 message: item.message,
                 style: self.style,
@@ -1499,6 +1508,7 @@ extension OpenClawChatView {
                 onToggleUserMessageExpanded: { self.expandedUserMessageIDs.formSymmetricDifference([item.id]) },
                 inlineWidgetScope: self.inlineWidgetScope,
                 mediaPlaybackAllowed: self.mediaPlaybackAllowed)
+                .equatable()
                 .environment(\.openClawChatForwardedRun, true)
             if let uncertainty = item.sent.uncertainty {
                 Text(verbatim: uncertainty)
