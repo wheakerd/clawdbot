@@ -102,8 +102,8 @@ it.each(["retained", "recreated"] as const)(
     const queued = target.chatQueue;
     target.hello!.auth.recoveryScope = target.client!.recoveryScope;
     syncChatSending(target);
-    expect(target.chatQueue).toBe(queued);
     await resumeStoredChatOutboxes(target);
+    expect(target.chatQueue).toBe(queued);
     expect(requestCalls(host.request, "chat.send")).toHaveLength(1);
     recoveryReady.mockReturnValue(true);
     await resumeStoredChatOutboxes(target);

@@ -16,7 +16,15 @@ export function ComposerQueue(view: { composer: ChatComposerProps }) {
   const canAct = () =>
     view.composer.connected && view.composer.canSend && !view.composer.submitDisabledReason;
   return (
-    <div class="chat-queue-live" aria-live="polite">
+    <fieldset
+      class="chat-queue-live"
+      aria-live="polite"
+      disabled={
+        view.composer.connected &&
+        view.composer.queue.length > 0 &&
+        view.composer.gatewayClient?.recoveryScopeReady === false
+      }
+    >
       <Show
         when={
           view.composer.queue.length ||
@@ -46,7 +54,7 @@ export function ComposerQueue(view: { composer: ChatComposerProps }) {
           />
         </ChatLazyBoundary>
       </Show>
-    </div>
+    </fieldset>
   );
 }
 

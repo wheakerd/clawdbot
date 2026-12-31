@@ -1,5 +1,6 @@
 import { stableStringify } from "@openclaw/normalization-core/stable-stringify";
 import { readOfflineStorageScope } from "../../app/boot-record.ts";
+import { hasOperatorSelfReadAccess } from "../../app/operator-access.ts";
 import { compareChatQueueOrder } from "../../lib/chat/chat-queue-order.ts";
 import type { ChatQueueItem } from "../../lib/chat/chat-types.ts";
 import {
@@ -18,6 +19,7 @@ import {
 import {
   outboxPayloadMatchesOwner,
   outboxStorageScope,
+  outboxStorageScopeKey,
   type StoredChatOutboxScope as Scope,
   storedChatOutboxScopeKey,
 } from "../../lib/chat/outbox-store-scope.ts";
@@ -51,6 +53,7 @@ import {
   type ChatOutboxReloadBinding,
   type CapturedChatOutboxInput,
 } from "./chat-outbox-reload-recovery.ts";
+import type { ChatState } from "./chat-state-contract.ts";
 import {
   type StoredChatQueueReplacement,
   admitStoredChatComposerQueueItemResult,
@@ -1054,4 +1057,23 @@ export function chatOutboxOwner(host: Composer): ChatOutboxGatewayOwner {
   owner.reloadRecovery.bind(host.outboxRecovery);
   owner.adoptSubscriptions(host);
   return owner;
+}
+
+export function chatOutboxOwnerForSync(host: Host & Pick<ChatState, "hello">) {
+  const auth = host.hello?.auth;
+  if (
+    host.connected &&
+    host.client?.recoveryScopeReady === false &&
+    !host.client.offlineRecoveryRetired &&
+    auth?.recoveryScope &&
+    auth.recoveryScope === host.client.recoveryScope &&
+    hasOperatorSelfReadAccess(auth) &&
+    host.chatQueue.length
+  ) {
+    const scope = outboxStorageScopeKey(host, auth.recoveryScope);
+    if (host.chatQueue.every((item) => item.storageScope === scope)) {
+      return undefined;
+    }
+  }
+  return chatOutboxOwner(host);
 }
