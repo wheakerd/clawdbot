@@ -435,6 +435,22 @@ async function patchSqliteSessionEntrySnapshot(
         )
       : undefined;
   let queuedExecution = creatingExecution;
+  const sourceAssertion = options.workerGuard?.source;
+  const writeSessionKeys =
+    useWorker &&
+    typeof params.update !== "function" &&
+    !params.sharedWriteReserved &&
+    !sourceAssertion?.nativeSource
+      ? params.selection.kind === "entry"
+        ? collectSessionEntryLookupKeys(params.selection.sessionKey)
+        : [
+            ...new Set(
+              [params.selection.target.canonicalKey, ...params.selection.target.storeKeys].flatMap(
+                (key) => collectSessionEntryLookupKeys(key),
+              ),
+            ),
+          ]
+      : undefined;
   const workerPatch = (source: PreparedSessionSourceAuthority, assertSource?: () => void) =>
     patchSessionEntryInWorker({
       database: { ...databaseOptions, path: databasePath },
@@ -443,6 +459,7 @@ async function patchSqliteSessionEntrySnapshot(
         typeof captured?.databaseIdentity === "string" ? captured.databaseIdentity : undefined,
       agentId: resolved.agentId,
       selection: params.selection,
+      sessionKeys: writeSessionKeys,
       assertCurrent: () => assertCurrent?.(),
       guard: options.workerGuard,
       assertCommitAllowed: () => {
@@ -481,22 +498,6 @@ async function patchSqliteSessionEntrySnapshot(
       writtenSource = result.writtenSource;
       return result.entry;
     });
-  const sourceAssertion = options.workerGuard?.source;
-  const writeSessionKeys =
-    useWorker &&
-    typeof params.update !== "function" &&
-    !params.sharedWriteReserved &&
-    !sourceAssertion?.nativeSource
-      ? params.selection.kind === "entry"
-        ? collectSessionEntryLookupKeys(params.selection.sessionKey)
-        : [
-            ...new Set(
-              [params.selection.target.canonicalKey, ...params.selection.target.storeKeys].flatMap(
-                (key) => collectSessionEntryLookupKeys(key),
-              ),
-            ),
-          ]
-      : undefined;
   const pendingCommit = runExclusiveSqliteSessionWrite(
     resolved,
     async () => {

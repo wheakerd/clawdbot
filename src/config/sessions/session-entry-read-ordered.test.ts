@@ -8,6 +8,7 @@ import {
   resolveOpenClawAgentSqlitePath,
 } from "../../state/openclaw-agent-db.js";
 import { resolveIncognitoOpenClawAgentSqlitePath } from "../../state/openclaw-agent-db.paths.js";
+import { SQLITE_SESSION_WRITER_QUEUES } from "../../state/openclaw-agent-write-admission-state.js";
 import {
   runOpenClawAgentWorkerWrite,
   runOpenClawAgentWriteAdmission,
@@ -768,17 +769,27 @@ test("orders an exact ordered read behind a scoped writer when two key spellings
       order.push("ordered-read");
       return read.result.entries[0]?.entry.label;
     },
-    { ordered: true, prepareSource: () => readPrepared.resolve() },
+    {
+      ordered: true,
+      prepareSource: () => readPrepared.resolve(),
+      onReadAdmitted: () => {
+        order.push("read-admitted");
+      },
+    },
   );
   await readPrepared.waitBefore(orderedRead, "Ordered read was not prepared");
   try {
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 20);
+    await vi.waitFor(() => {
+      const queued = [...SQLITE_SESSION_WRITER_QUEUES.values()].reduce(
+        (sum, queue) => sum + queue.pending.length,
+        0,
+      );
+      expect(queued).toBeGreaterThanOrEqual(1);
     });
     expect(order).toEqual([]);
     releaseWriter.resolve();
     const [, label] = await Promise.all([writer, orderedRead]);
-    expect(order).toEqual(["writer", "ordered-read"]);
+    expect(order).toEqual(["writer", "read-admitted", "ordered-read"]);
     expect(label).toBe("after");
   } finally {
     releaseWriter.resolve();

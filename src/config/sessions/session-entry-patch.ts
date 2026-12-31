@@ -77,6 +77,7 @@ export async function patchSessionEntryInWorker(params: {
   retainedExecution?: OpenClawAgentDatabaseExecution;
   agentId: string;
   selection: SessionEntryPatchSelection;
+  sessionKeys?: readonly string[];
   assertCurrent: () => void;
   assertCommitAllowed?: () => void;
   shouldCommit?: () => boolean;
@@ -101,23 +102,11 @@ export async function patchSessionEntryInWorker(params: {
   let committing = false;
   let retainedEntry: SessionEntry | undefined;
   let standaloneCensus: ReturnType<typeof registerSessionPatchEntry>;
-  const writeSessionKeys = params.reduction
-    ? params.selection.kind === "entry"
-      ? collectSessionEntryLookupKeys(params.selection.sessionKey)
-      : [
-          ...new Set(
-            [params.selection.target.canonicalKey, ...params.selection.target.storeKeys].flatMap(
-              (key) => collectSessionEntryLookupKeys(key),
-            ),
-          ),
-        ]
-    : undefined;
   const operation = runSessionEntryWorkerOperation<
     SessionEntryPatchCommitted,
     SessionEntryPatchResult
   >({
     ...params,
-    sessionKeys: writeSessionKeys,
     workspaceEvidence: source?.workspaceEvidence,
     readCustody: source?.readCustody,
     releaseSource,
@@ -218,49 +207,40 @@ export async function patchSessionEntryInWorker(params: {
             params.assertCurrent();
             params.guard?.assertCurrent?.();
             source?.assertCurrent();
-            const snapshot = await runOpenClawAgentWorkerWrite(
-              params.database,
-              async () => {
-                const generation = execution.capturePreparedGenerationClaim();
-                const selection = params.selection;
-                const sessionKey =
-                  selection.kind === "entry"
-                    ? selection.exact
-                      ? selection.sessionKey
-                      : selection.sessionKey.trim()
-                    : selection.target.canonicalKey;
-                const singleEntry =
-                  selection.kind === "entry" ||
-                  (sessionKey === normalizeStoreSessionKey(sessionKey) &&
-                    selection.target.storeKeys.every((key) => key === sessionKey));
-                const retained =
-                  singleEntry && generation
-                    ? readRetainedSessionEntryFacts(
-                        params.database,
-                        {
-                          sessionKeys: [sessionKey],
-                          projection: "full",
-                        },
-                        generation,
-                      )
-                    : undefined;
-                return (
-                  retained?.entries ??
-                  execution.runExisting(executionSource, (worker) =>
-                    worker.execute({
-                      type: "session.entry.patch.prepare",
-                      input: params.selection,
-                    }),
-                  )
-                );
-              },
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              writeSessionKeys,
-            );
+            const snapshot = await runOpenClawAgentWorkerWrite(params.database, async () => {
+              const generation = execution.capturePreparedGenerationClaim();
+              const selection = params.selection;
+              const sessionKey =
+                selection.kind === "entry"
+                  ? selection.exact
+                    ? selection.sessionKey
+                    : selection.sessionKey.trim()
+                  : selection.target.canonicalKey;
+              const singleEntry =
+                selection.kind === "entry" ||
+                (sessionKey === normalizeStoreSessionKey(sessionKey) &&
+                  selection.target.storeKeys.every((key) => key === sessionKey));
+              const retained =
+                singleEntry && generation
+                  ? readRetainedSessionEntryFacts(
+                      params.database,
+                      {
+                        sessionKeys: [sessionKey],
+                        projection: "full",
+                      },
+                      generation,
+                    )
+                  : undefined;
+              return (
+                retained?.entries ??
+                execution.runExisting(executionSource, (worker) =>
+                  worker.execute({
+                    type: "session.entry.patch.prepare",
+                    input: params.selection,
+                  }),
+                )
+              );
+            });
             if (!snapshot) {
               throw new Error("Session database disappeared before patching");
             }
