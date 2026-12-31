@@ -175,7 +175,8 @@ export async function runProjectionWrite<T>(
 export async function claimPreparedSessionTranscriptProjection(
   databaseOptions: ReconcileDatabaseOptions,
   plan: PreparedSessionTranscriptProjectionMetadata,
-  publication?: ProjectionPublisher,
+  publication: ProjectionPublisher | undefined,
+  noteProgress: () => void,
 ): Promise<ActivePreparedProjection | undefined> {
   const claimId = -randomInt(1, 2 ** 47);
   const claimed = publication
@@ -202,6 +203,7 @@ export async function claimPreparedSessionTranscriptProjection(
           (database) =>
             deletePreparedSessionTranscriptProjectionChunkInTransaction(database.db, input),
         );
+    noteProgress();
     await yieldToGateway();
   }
   return { claimId, plan };
