@@ -726,3 +726,62 @@ test("waits behind a scoped writer on another key when an ordered read requests 
     await Promise.allSettled([writer, transcriptRead, lifecycleRead, entryAfter]);
   }
 });
+
+test("orders an exact ordered read behind a scoped writer when two key spellings resolve to the same SQLite row", async ({
+  store,
+}) => {
+  const { database, options, env } = store;
+  const storedKey = "agent:main:replacement-\ufffd";
+  const lookupKey = "agent:main:replacement-\ud800";
+  writeSessionEntry(database, storedKey, {
+    sessionId: "replacement",
+    label: "before",
+    updatedAt: 1,
+  });
+  const writerEntered = createDeferred();
+  const releaseWriter = createDeferred();
+  const order: string[] = [];
+  const writer = runOpenClawAgentWorkerWrite(
+    options,
+    async () => {
+      writerEntered.resolve();
+      await releaseWriter.promise;
+      writeSessionEntry(database, storedKey, {
+        sessionId: "replacement",
+        label: "after",
+        updatedAt: 2,
+      });
+      order.push("writer");
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    "transcript-only",
+    [storedKey],
+  );
+  await writerEntered.promise;
+  const readPrepared = createTestCheckpoint();
+  const orderedRead = withSessionEntriesFromStoresInWorker(
+    [{ agentId: options.agentId, storePath: database.path, sessionKeys: [lookupKey], env }],
+    ([read]) => {
+      order.push("ordered-read");
+      return read.result.entries[0]?.entry.label;
+    },
+    { ordered: true, prepareSource: () => readPrepared.resolve() },
+  );
+  await readPrepared.waitBefore(orderedRead, "Ordered read was not prepared");
+  try {
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    expect(order).toEqual([]);
+    releaseWriter.resolve();
+    const [, label] = await Promise.all([writer, orderedRead]);
+    expect(order).toEqual(["writer", "ordered-read"]);
+    expect(label).toBe("after");
+  } finally {
+    releaseWriter.resolve();
+    await Promise.allSettled([writer, orderedRead]);
+  }
+});

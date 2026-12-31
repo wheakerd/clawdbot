@@ -2,6 +2,7 @@ import { channel } from "node:diagnostics_channel";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { toUSVString } from "node:util";
 import { isMainThread, threadId } from "node:worker_threads";
 import { resolveAgentIdFromSqliteDatabasePath } from "../config/sessions/session-sqlite-target-paths.js";
 import { runWithSqliteDatabaseAdmissionTurn } from "../infra/sqlite-database-admission-turn.js";
@@ -56,7 +57,7 @@ function encodeSessionScopeKeys(sessionKeys?: readonly string[]): string[] | und
   if (!sessionKeys?.length) {
     return undefined;
   }
-  return [...new Set(sessionKeys.map((key) => `session:${key}`))];
+  return [...new Set(sessionKeys.map((key) => `session:${toUSVString(key)}`))];
 }
 
 function resolveWriterQueueKeys(
