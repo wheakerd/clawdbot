@@ -13,8 +13,10 @@ import {
   sameQueuedDeliveryVersion,
 } from "../../lib/chat/outbox-store-codec.ts";
 import { visibleSessionMatches } from "../../lib/sessions/navigation.ts";
+import { showToast } from "../../lib/toast.ts";
 import { captureChatConnectionOwner } from "./chat-connection-owner.ts";
 import {
+  chatHistoryRequests,
   getAcceptedChatRetryTarget,
   getChatHistoryLoadState,
   isExpiredIncognitoSession,
@@ -49,25 +51,32 @@ export { flushChatQueueForEvent, resumeStoredChatOutboxes } from "./chat-outbox-
 
 registerChatGoalsEnglish();
 
-function queueActionBlocked(host: ChatHost, manual: boolean, localSteer = false): boolean {
+function queueActionBlocked(host: ChatHost, manual: boolean): boolean {
   if (chatProviderReviewRow(host)?.providerReview) {
     return true;
   }
-  const history = getChatHistoryLoadState(host);
-  if (!isInitialChatHistoryUnavailable(host) && !(localSteer && history.phase === "failed")) {
+  if (!isInitialChatHistoryUnavailable(host)) {
     return false;
   }
   if (manual) {
-    setChatError(
-      host,
-      history.phase === "failed" ? history.message : t("chat.queue.historyPending"),
-    );
+    const history = getChatHistoryLoadState(host);
+    if (history.phase === "failed") {
+      setChatError(host, history.message);
+    } else {
+      const requests = chatHistoryRequests(host);
+      const notice = (requests.queueNotice ??= new AbortController());
+      showToast({
+        severity: "info",
+        message: t("chat.queue.historyPending"),
+        signal: notice.signal,
+      });
+    }
   }
   return true;
 }
 
 export async function steerQueuedChatMessage(host: ChatHost, id: string): Promise<void> {
-  if (queueActionBlocked(host, true, !id.startsWith("pending-input:"))) {
+  if (queueActionBlocked(host, true)) {
     return;
   }
   if (id.startsWith("pending-input:")) {
@@ -282,7 +291,8 @@ export async function retryQueuedChatMessage(host: ChatHost, id: string, intent:
     try {
       if (
         !current() ||
-        (host.chatLoading && !(await waitForQueuedChatHistory(host, item, host.sessionKey)))
+        (host.chatLoading &&
+          !(await waitForQueuedChatHistory(host, item, host.sessionKey, { userInitiated })))
       ) {
         return;
       }

@@ -62,7 +62,11 @@ import { handleChatGatewayEvent } from "./chat-gateway.ts";
 import { loadChatBranches } from "./chat-history-branches.ts";
 import { CHAT_HISTORY_RETRY_WINDOW_MS } from "./chat-history-retry.ts";
 import type { ChatHistoryResult } from "./chat-history-snapshot.ts";
-import { getChatHistoryLoadState, setChatHistoryLoad } from "./chat-history-state.ts";
+import {
+  chatHistoryRequests,
+  getChatHistoryLoadState,
+  setChatHistoryLoad,
+} from "./chat-history-state.ts";
 import { syncSelectedSessionMessageSubscription } from "./chat-history-subscription.ts";
 import {
   activeHistory,
@@ -5750,6 +5754,19 @@ describe("handleSendChat", () => {
     admitHostQueueItems(host);
     setChatQueuePaused(host, true);
     setChatHistoryLoad(host, {
+      phase: "pending-presentation",
+      startup: true,
+      sessionKey: host.sessionKey,
+      requestAgentId: undefined,
+    });
+    host.lastError = "Unrelated notice";
+    await retryQueuedChatMessage(host, "failed", { source: "user" });
+    const notice = chatHistoryRequests(host).queueNotice;
+    expect(notice?.signal.aborted).toBe(false);
+    expect(host.lastError).toBe("Unrelated notice");
+    setChatHistoryLoad(host, { phase: "idle" });
+    expect(notice?.signal.aborted).toBe(true);
+    setChatHistoryLoad(host, {
       phase: "failed",
       startup: true,
       sessionKey: host.sessionKey,
@@ -5785,6 +5802,15 @@ describe("handleSendChat", () => {
     });
     admitItem(host, original, host.sessionKey, original.agentId);
 
+    setChatHistoryLoad(host, {
+      phase: "failed",
+      startup: false,
+      sessionKey: host.sessionKey,
+      requestAgentId: undefined,
+      message: "Background refresh failed",
+      retryable: true,
+      outcome: "error",
+    });
     const sending = steerQueuedChatMessage(host, original.id);
     await waitForFast(() => expectRpc(host.request, "chat.send"));
 

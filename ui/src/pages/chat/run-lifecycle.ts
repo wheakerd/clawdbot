@@ -15,7 +15,6 @@ import { t } from "../../i18n/index.ts";
 import { redactToolDetail } from "../../lib/browser-redact.ts";
 import {
   accumulatedStreamText,
-  type ChatQueueItem,
   type ChatReplyTarget,
   type ChatRunError,
 } from "../../lib/chat/chat-types.ts";
@@ -34,6 +33,7 @@ import {
 } from "../../lib/sessions/session-key.ts";
 import { reconcileSessionRunTerminal } from "../../lib/sessions/session-run-terminal.ts";
 import {
+  chatAbortRunIds,
   chatAbortTargetSession,
   currentChatAbortIntent,
   requestChatAbort,
@@ -150,7 +150,6 @@ type ChatAbortRunState = ChatAbortTargetState & {
   lastError?: string | null;
   chatError?: string | null;
   chatRunError?: ChatRunError | null;
-  chatQueue?: readonly ChatQueueItem[];
   lastLocalTerminalReconcile?: LocalTerminalReconcile | null;
   refreshCurrentChat?: () => Promise<void>;
 };
@@ -296,17 +295,20 @@ type ChatAbortOptions = { preserveDraft?: boolean; scope?: "session" };
 
 function ownsChatAbortIntent(state: ChatAbortRunState, intent: ChatAbortIntent): boolean {
   const conversation = resolveUiConversationIdentity(state, state.sessionKey);
-  const pendingRunId = state.chatQueue?.find(
-    (item) => item.sendState === "sending" && item.sendRunId,
-  )?.sendRunId;
-  const runId = state.chatRunId ?? pendingRunId ?? null;
+  const session = chatAbortTargetSession(state, intent);
+  const runIds = chatAbortRunIds(state, session?.activeRunIds);
+  const sameTurn =
+    intent.runId === null
+      ? intent.activeRunIds.length === runIds.length &&
+        intent.activeRunIds.every((id) => runIds.includes(id))
+      : runIds.length === 1 && runIds[0] === intent.runId;
   const terminal = state.lastLocalTerminalReconcile;
   const terminalConversation = terminal
     ? resolveUiConversationIdentity(state, terminal.sessionKey, terminal.agentId)
     : undefined;
   const ownsTerminal =
     intent.runId !== null &&
-    runId === null &&
+    runIds.length === 0 &&
     terminal?.runId === intent.runId &&
     terminalConversation?.sessionKey === intent.conversation.sessionKey &&
     terminalConversation.agentId === intent.conversation.agentId;
@@ -314,7 +316,7 @@ function ownsChatAbortIntent(state: ChatAbortRunState, intent: ChatAbortIntent):
     state.client === intent.sourceClient &&
     conversation.sessionKey === intent.conversation.sessionKey &&
     conversation.agentId === intent.conversation.agentId &&
-    (runId === intent.runId || ownsTerminal) &&
+    (sameTurn || ownsTerminal) &&
     scopedAgentParamsForSession(state, state.sessionKey).agentId === intent.agentId
   );
 }

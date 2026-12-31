@@ -3,6 +3,7 @@ import { GatewayRequestError } from "../../api/gateway-connect-errors.ts";
 import type { GatewayBrowserClient } from "../../api/gateway.ts";
 import type { SessionsListResult } from "../../api/types.ts";
 import { invitedSessionAccess } from "../../app/operator-access.ts";
+import type { ChatQueueItem } from "../../lib/chat/chat-types.ts";
 import {
   scopedAgentParamsForSession,
   type SessionScopeHost,
@@ -15,6 +16,7 @@ import {
 export type ChatAbortTargetState = SessionScopeHost & {
   sessionKey: string;
   chatRunId?: string | null;
+  chatQueue?: readonly ChatQueueItem[];
   sessionsResult?: SessionsListResult | null;
   sessionsResultAgentId?: string | null;
 };
@@ -33,7 +35,9 @@ export type PendingChatAbort = ChatAbortIntentBase & {
   invitedSend?: true;
 };
 
-export type ChatAbortIntent = PendingChatAbort | (ChatAbortIntentBase & { runId: null });
+export type ChatAbortIntent =
+  | PendingChatAbort
+  | (ChatAbortIntentBase & { runId: null; activeRunIds: readonly string[] });
 
 export type ChatAbortRequestResult =
   | { ok: true; refreshHistory: boolean; stopped: boolean }
@@ -96,6 +100,20 @@ export function chatAbortTargetSession(
   );
 }
 
+export function chatAbortRunIds(
+  state: ChatAbortTargetState,
+  activeRunIds?: readonly string[],
+): readonly string[] {
+  if (state.chatRunId) {
+    return [state.chatRunId];
+  }
+  if (activeRunIds?.length) {
+    return activeRunIds;
+  }
+  const sending = state.chatQueue?.find((item) => item.sendState === "sending" && item.sendRunId);
+  return sending?.sendRunId ? [sending.sendRunId] : [];
+}
+
 export function currentChatAbortIntent(
   state: ChatAbortTargetState,
   sourceClient: GatewayBrowserClient,
@@ -117,5 +135,5 @@ export function currentChatAbortIntent(
         runId,
         ...(invitedSessionAccess(session) === "send" ? { invitedSend: true } : {}),
       }
-    : { ...base, runId: null };
+    : { ...base, runId: null, activeRunIds: chatAbortRunIds(state, session?.activeRunIds).slice() };
 }

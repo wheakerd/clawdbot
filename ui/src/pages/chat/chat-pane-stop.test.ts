@@ -138,6 +138,22 @@ describe("chat pane Stop intent", () => {
     expect(fixture.state.chatMessage).toBe("keep this draft");
   });
 
+  it("stops a replacement roster turn while the first Stop is still pending", async () => {
+    const { state, session, request, callbacks } = createStopFixture();
+    state.chatRunId = null;
+    state.chatQueue = [
+      { id: "pending", text: "Wait", createdAt: 1, sendState: "sending", sendRunId: "pending" },
+    ];
+    callbacks().onAbort?.();
+    callbacks().onAbort?.();
+    expect(request).toHaveBeenCalledOnce();
+    state.chatQueue = [];
+    session.activeRunIds = ["replacement-run"];
+    callbacks().onAbort?.();
+    expect(request).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(state.chatStopIntent).toBeUndefined());
+  });
+
   it("does not fall back to exact Stop when session Stop becomes unavailable", () => {
     const fixture = createStopFixture();
     const stop = fixture.callbacks().onAbort;
