@@ -198,7 +198,6 @@ struct ChatProTab: View {
         }
         self.discardSideChatVoiceNote()
         visit.model.detachTransport()
-        if self.sideChat == nil, !self.keepsSideChatDraft { self.discardSideChatDraft() }
     }
 
     private func discardSideChatDraft() {
