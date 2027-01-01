@@ -134,7 +134,7 @@ export function beginQueuedMessageEdit(
   if (
     !owner ||
     !item ||
-    (!gatewayItem && !isMovableChatQueueItem(item)) ||
+    (!gatewayItem && !isMovableChatQueueItem(item, "edit")) ||
     Boolean(item.attachmentStorageError) ||
     Boolean(item.attachments?.some((attachment) => !getChatAttachmentDataUrl(attachment))) ||
     item.localCommandName ||

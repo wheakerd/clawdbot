@@ -1,5 +1,6 @@
 import type { GatewaySessionRow, SessionsListResult } from "../../api/types.ts";
 import { t } from "../../i18n/index.ts";
+import { isCapturedInterrupt } from "../../lib/chat/chat-queue-order.ts";
 import type { SessionCapability } from "../../lib/sessions/index.ts";
 import {
   isUiGlobalSessionKey,
@@ -12,6 +13,7 @@ import {
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
 import { readChatQueueForScope } from "./chat-queue.ts";
 import type { ChatHost } from "./chat-send-contract.ts";
+import { isQueuedMessageBeingEdited } from "./queued-message-edit.ts";
 
 export type ChatProviderReview = NonNullable<GatewaySessionRow["providerReview"]>;
 
@@ -92,6 +94,11 @@ export function holdProviderReviewQueuedInputs(
         !item.pendingRunId &&
         item.sendState !== "held" &&
         item.sendState !== "executing-command" &&
+        !(
+          item.sendState === "failed" &&
+          isCapturedInterrupt(item) &&
+          isQueuedMessageBeingEdited(host, item.id)
+        ) &&
         (item.routingSessionKey === undefined ||
           uiConversationMatches(host, sessionKey, item.routingSessionKey, item.agentId, agentId)),
     )

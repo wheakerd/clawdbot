@@ -181,7 +181,7 @@ export async function sendQueuedChatMessage(
       return ready;
     }
     if (!ready) {
-      return "pending";
+      return ready === false ? "failed" : "pending";
     }
     ({ item: queued, expectedLeafEntryId } = ready);
   }
@@ -300,7 +300,7 @@ export async function deliverChatQueueItem(
         return "pending";
       }
       const drained =
-        visible && !admittedItem.offlineTarget
+        visible && (!admittedItem.offlineTarget || sendOptions.interrupted)
           ? await scheduleOutboxDrain(host, outbox, chatOutboxDrainDependencies, item.id, {
               ...sendOptions,
               pendingSettings: undefined,

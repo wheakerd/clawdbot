@@ -211,6 +211,8 @@ const catalog = {
       draftStorageFailed:
         "Couldn’t save the previous draft. Keep this tab open or copy it before reloading.",
       reviewEdit: "Review edit",
+      saveDraft: "Save draft",
+      checkReceipt: "Delivery unconfirmed. Retry looks up the receipt without resending.",
       reloadBlocked: "Save or cancel your queued message edit before reloading.",
       memoryOnlyReloadBlocked:
         "This pending message is only saved in this tab. Keep it open until the message is sent, or copy it before discarding and reloading.",
@@ -329,6 +331,8 @@ const catalog = {
       outboxPayloadMissing:
         "Queued attachments are missing or unreadable. This may be a stale copy from another tab. Check the conversation, then discard this row and attach the files again if needed. No new message was sent.",
       activeLeafChanged: "The conversation changed. Check the current branch and try again.",
+      unverified: "Couldn’t verify this conversation. Choose Retry.",
+      reviewDraft: "Not sent. Choose Retry to open this draft for review.",
     },
     outboxRecoveryStorageFailed:
       "Couldn’t access your saved messages. Reload to try again. Do not clear browser site data if you want to keep them.",

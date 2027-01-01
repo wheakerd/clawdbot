@@ -207,8 +207,23 @@ export function settleQueuedChatSendFailure(
       return restore ? "failed" : "pending";
     }
     const awaitingIdle = isChatSessionBusyError(err);
-    if (awaitingIdle && options?.retryGuard) {
-      options.retryGuard.awaitingIdle = true;
+    const guard = options?.retryGuard;
+    if (awaitingIdle && guard) {
+      guard.awaitingIdle = true;
+    } else if (
+      options?.interrupted &&
+      guard &&
+      retryDelayMs !== null &&
+      err instanceof GatewayRequestError &&
+      err.gatewayCode === "UNAVAILABLE" &&
+      asOptionalRecord(err.details)?.method === "chat.send"
+    ) {
+      guard.interruptDelayMs = retryDelayMs;
+    }
+    if (options?.interrupted && (awaitingIdle || guard?.interruptDelayMs !== undefined)) {
+      const { runId, replyId, branch, busy, revision } = options.interrupted;
+      branch.set(id, { runId, replyId, busy: awaitingIdle || busy, revision });
+      return setState("failed", error) ? "pending" : storageFailed();
     }
     const expectedWait =
       awaitingIdle ||

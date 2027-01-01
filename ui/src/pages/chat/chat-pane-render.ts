@@ -72,6 +72,7 @@ import type { ChatProps } from "./chat-view.tsx";
 import { sessionWorkspaceFileLinkProps } from "./components/chat-session-workspace.ts";
 import type { ComposerDictationRecoveryTarget } from "./composer-dictation-recovery.ts";
 import { isIncognitoComposerScope } from "./composer-persistence-state.ts";
+import { QUEUED_MESSAGE_EDIT_CONFLICT_ERROR } from "./queued-message-edit.ts";
 import { chatFailureRunId, hasAbortableSessionRun, hasDirectSessionRun } from "./run-lifecycle.ts";
 import { lockChatScroll, scheduleChatScroll } from "./scroll.ts";
 import { resolveChatProjectionRunId } from "./tool-stream-snapshot.ts";
@@ -408,6 +409,7 @@ export class ChatPaneRuntime extends ChatPaneLayoutRender {
       );
     state.chatFollowUpMode =
       state.connected && !pendingControls.canSteerNow && mode === "steer" ? "followup" : mode;
+    const queuedEdit = createChatPaneQueuedEditProps(state, sessionParticipationBlocked);
     const props: ChatProps = {
       ...pendingControls,
       applicationContext: this.context,
@@ -588,7 +590,12 @@ export class ChatPaneRuntime extends ChatPaneLayoutRender {
         : undefined,
       ...composerAvailability,
       disabledReasonAction: catalogReason?.action,
-      error: providerPaused ? state.pausedError : state.lastError,
+      error:
+        providerPaused &&
+        state.lastError !== QUEUED_MESSAGE_EDIT_CONFLICT_ERROR &&
+        !(queuedEdit.editingId && state.lastError === t("chat.queue.editStorageFailed"))
+          ? state.pausedError
+          : state.lastError,
       errorDetail: state.lastErrorDetail,
       diskSpace: placementComposer.diskSpace,
       workerRuntimeInstall: placementComposer.workerRuntimeInstall,
@@ -711,13 +718,15 @@ export class ChatPaneRuntime extends ChatPaneLayoutRender {
       onQueueResume: () => void resumeChatQueue(state),
       providerPaused,
       onQueueClear: () => clearChatQueue(state),
-      onQueueRetry: providerPaused ? undefined : (id) => void state.retryQueuedChatMessage(id),
+      onQueueRetry: providerPaused
+        ? state.editQueuedChatMessage
+        : (id) => void state.retryQueuedChatMessage(id),
       onQueueSteer:
         !pendingControls.canSteerNow || !canSteerSessionTurn(state) || providerPaused
           ? undefined
           : (id) => void state.steerQueuedChatMessage(id),
       onQueueMove: sessionParticipationBlocked ? undefined : state.moveQueuedChatMessage,
-      queuedEdit: createChatPaneQueuedEditProps(state, sessionParticipationBlocked),
+      queuedEdit,
       goalPending: chatGoalPending(state),
       onGoalAction: bindChatGoalActions(state, selectedSession?.goal, isCurrentAgent),
       goalDraftMode: state.chatGoalDraftMode ?? null,

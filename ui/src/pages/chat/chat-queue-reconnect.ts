@@ -14,8 +14,9 @@ import {
 } from "../../lib/sessions/session-key.ts";
 import type { ChatHistoryResult } from "./chat-history-snapshot.ts";
 import { isChatSessionProvenAbsent } from "./chat-history-state.ts";
+import { chatOutboxHead } from "./chat-outbox-drain.ts";
 import { chatOutboxOwner, chatOutboxPaneBinding } from "./chat-outbox-owner.ts";
-import { chatOutboxHead, chatOutboxRequiresIdle } from "./chat-queue-pause.ts";
+import { chatOutboxRequiresIdle } from "./chat-queue-pause.ts";
 import { updateQueuedMessage, type ChatQueueScopedSessionHost } from "./chat-queue.ts";
 import {
   clearRetainedReconnectReply,

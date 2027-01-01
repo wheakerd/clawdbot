@@ -8,6 +8,7 @@ import "../../../components/tooltip.ts";
 import { registerChatQueueBlockedEnglish } from "../../../i18n/locales/en-chat-queue-blocked.ts";
 import {
   chatQueueMovableSegments,
+  isCapturedInterrupt,
   isMovableChatQueueItem,
   isMovableGatewayQueueItem,
   isFollowUpQueueMode,
@@ -472,6 +473,7 @@ function ChatQueueItem(rowProps: {
     item().sendState === "submitting" ||
     item().sendState === "sending";
   const editing = () => edit()?.editingId === item().id;
+  const saveDraft = () => isCapturedInterrupt(item());
   const mentionText = () => edit()?.editingText ?? item().text;
   const mentions = () => edit()?.editingMentions;
   const steerOffered = () =>
@@ -496,7 +498,7 @@ function ChatQueueItem(rowProps: {
     Boolean(edit()?.onEdit) &&
     (isMovableGatewayQueueItem(item())
       ? item().editable === true
-      : isMovableChatQueueItem(item()) && !item().localCommandName);
+      : isMovableChatQueueItem(item(), "edit") && !item().localCommandName);
   const canEdit = () => editable() && !edit()?.editingId;
   const text = () =>
     item().text.trim() ||
@@ -750,7 +752,11 @@ function ChatQueueItem(rowProps: {
         {item().cancelled ? (
           <ChatQueueCopyAction onCopy={() => rowProps.controls.onQueueCopy?.(item().id)} />
         ) : null}
-        {failed() && !editing() && rowProps.controls.onQueueRetry
+        {failed() &&
+        !editing() &&
+        rowProps.controls.onQueueRetry &&
+        (!rowProps.controls.availability?.providerPaused ||
+          (isCapturedInterrupt(item()) && isMovableChatQueueItem(item(), "edit") && edit()?.onEdit))
           ? renderDeliveryAction("retry")
           : null}
         {showsSteer()
@@ -780,7 +786,7 @@ function ChatQueueItem(rowProps: {
             <button
               class="chat-queue__edit-submit"
               type="button"
-              aria-label={t("chat.runControls.sendMessage")}
+              aria-label={t(saveDraft() ? "chat.queue.saveDraft" : "chat.runControls.sendMessage")}
               onClick={() => edit()?.onEditSubmit?.()}
             >
               <Icon name="check" />

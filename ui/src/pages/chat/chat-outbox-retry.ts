@@ -6,6 +6,9 @@ import type { ChatHost } from "./chat-send-contract.ts";
 export type RetryGuard = {
   resolveOwner?: () => ChatHost | undefined;
   awaitingIdle?: boolean;
+  interruptDelayMs?: number;
+  interruptId?: string;
+  resume?: () => void;
   matchesSession?: (sessionKey: string) => boolean;
 };
 
@@ -17,17 +20,19 @@ type RetryTimer = {
 };
 
 type RetryState = {
-  attempts: Map<string, number>;
-  timers: Map<string, RetryTimer>;
+  attempts: Map<string | undefined, number>;
+  timers: Map<string | undefined, RetryTimer>;
 };
 
 export const CHAT_OUTBOX_RETRY_DEFAULT_MS = 500;
 const RETRY_MAX_MS = 30_000;
-const retryStates = new WeakMap<GatewayBrowserClient, RetryState>();
+const retryStates = new WeakMap<GatewayBrowserClient, Map<string, RetryState>>();
 
-function retryState(client: GatewayBrowserClient): RetryState {
-  const state = retryStates.get(client) ?? { attempts: new Map(), timers: new Map() };
-  retryStates.set(client, state);
+function retryState(client: GatewayBrowserClient, scopeKey: string): RetryState {
+  const scopes = retryStates.get(client) ?? new Map<string, RetryState>();
+  retryStates.set(client, scopes);
+  const state = scopes.get(scopeKey) ?? { attempts: new Map(), timers: new Map() };
+  scopes.set(scopeKey, state);
   return state;
 }
 
@@ -39,6 +44,13 @@ function retryOwnerStale(client: GatewayBrowserClient, retry: RetryTimer): boole
   );
 }
 
+function retryOwner(client: GatewayBrowserClient, retry: RetryTimer) {
+  if (retry.guard?.resolveOwner) {
+    return retry.guard.resolveOwner();
+  }
+  return retryOwnerStale(client, retry) ? undefined : retry.host;
+}
+
 export function retryableGatewayDelayMs(err: unknown): number | null {
   if (!(err instanceof GatewayRequestError) || !err.retryable) {
     return null;
@@ -46,9 +58,15 @@ export function retryableGatewayDelayMs(err: unknown): number | null {
   return Math.min(Math.max(err.retryAfterMs ?? CHAT_OUTBOX_RETRY_DEFAULT_MS, 100), RETRY_MAX_MS);
 }
 
+export function hasScheduledInterruptRetry(host: ChatHost, scopeKey: string, id: string) {
+  const client = host.client;
+  const retry = client && retryStates.get(client)?.get(scopeKey)?.timers.get(id);
+  return Boolean(client && retry && !retryOwnerStale(client, retry));
+}
+
 export function scheduleChatOutboxRetry(
   host: ChatHost,
-  key: string,
+  scopeKey: string,
   delayMs: number,
   wake: (host: ChatHost) => void,
   guard?: RetryGuard,
@@ -57,7 +75,8 @@ export function scheduleChatOutboxRetry(
   if (!host.connected || !client) {
     return;
   }
-  const state = retryState(client);
+  const state = retryState(client, scopeKey);
+  const key = guard?.interruptId;
   if (state.timers.has(key)) {
     return;
   }
@@ -70,15 +89,14 @@ export function scheduleChatOutboxRetry(
   const retry: RetryTimer = {
     timer: setTimeout(() => {
       state.timers.delete(key);
-      if (guard?.resolveOwner) {
-        const owner = guard.resolveOwner();
-        if (owner) {
-          wake(owner);
-        } else {
-          state.attempts.delete(key);
+      const owner = retryOwner(client, retry);
+      if (owner) {
+        wake(owner);
+      } else if (guard?.resolveOwner || key) {
+        state.attempts.delete(key);
+        if (!state.attempts.size) {
+          retryStates.get(client)?.delete(scopeKey);
         }
-      } else if (!retryOwnerStale(client, retry)) {
-        wake(retry.host);
       }
     }, retryDelayMs),
     connectionEpoch: host.connectionEpoch,
@@ -90,7 +108,7 @@ export function scheduleChatOutboxRetry(
 
 export function consumeChatOutboxRetry(
   host: ChatHost,
-  key: string,
+  scopeKey: string,
   candidateOwnsScope: boolean,
   itemId?: string,
 ): boolean {
@@ -98,7 +116,11 @@ export function consumeChatOutboxRetry(
   if (!client) {
     return false;
   }
-  const state = retryState(client);
+  const state = retryStates.get(client)?.get(scopeKey);
+  if (!state) {
+    return false;
+  }
+  const key = state.timers.has(itemId) ? itemId : undefined;
   const retry = state.timers.get(key);
   if (!retry) {
     return false;
@@ -122,29 +144,38 @@ export function consumeChatOutboxRetry(
 
 export function releaseIdleChatOutboxRetry(
   client: GatewayBrowserClient,
-  key: string,
+  scopeKey: string,
   sessionKey: string,
 ): ChatHost | undefined {
-  const state = retryState(client);
-  const retry = state.timers.get(key);
-  if (!retry?.guard?.awaitingIdle || !retry.guard.matchesSession?.(sessionKey)) {
+  const state = retryStates.get(client)?.get(scopeKey);
+  if (!state) {
     return undefined;
   }
-  const owner = retry.guard.resolveOwner
-    ? retry.guard.resolveOwner()
-    : retryOwnerStale(client, retry)
-      ? undefined
-      : retry.host;
-  if (owner) {
-    clearTimeout(retry.timer);
-    state.timers.delete(key);
+  for (const [key, retry] of state.timers) {
+    if (!retry.guard?.awaitingIdle || !retry.guard.matchesSession?.(sessionKey)) {
+      continue;
+    }
+    const owner = retryOwner(client, retry);
+    if (owner) {
+      clearTimeout(retry.timer);
+      state.timers.delete(key);
+      retry.guard.resume?.();
+      return owner;
+    }
   }
-  return owner;
+  return undefined;
 }
 
-export function settleChatOutboxRetry(client: GatewayBrowserClient, key: string): void {
-  const state = retryState(client);
-  if (!state.timers.has(key)) {
-    state.attempts.delete(key);
+export function settleChatOutboxRetry(client: GatewayBrowserClient, scopeKey: string): void {
+  const scopes = retryStates.get(client);
+  const state = scopes?.get(scopeKey);
+  if (!state?.timers.size) {
+    scopes?.delete(scopeKey);
+    return;
+  }
+  for (const key of state.attempts.keys()) {
+    if (!state.timers.has(key)) {
+      state.attempts.delete(key);
+    }
   }
 }

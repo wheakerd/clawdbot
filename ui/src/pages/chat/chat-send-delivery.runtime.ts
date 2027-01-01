@@ -32,6 +32,7 @@ import {
   pendingChatBranchChange,
   resolveChatRefreshSendLeaf,
   setChatError,
+  startLocalTurn,
 } from "./chat-history-state.ts";
 import { loadChatHistory, refreshChatHistoryAfterRetry } from "./chat-history.ts";
 import { captureChatNativeRuntimeRecovery } from "./chat-model-recovery.runtime.ts";
@@ -69,6 +70,7 @@ import {
 } from "./chat-send-request.ts";
 import { beginChatSending } from "./chat-send-state.ts";
 import {
+  acceptsChatAmbientContext,
   chatOfflineQueueStorageError,
   chatQueueCleanupError,
   reportChatQueueStorageFailure,
@@ -125,7 +127,7 @@ export async function sendPreparedChatQueueItem(
     if (typeof prepared === "string") {
       return prepared;
     }
-    if (!retryOwnerIsCurrent()) {
+    if ((!options?.interrupted || host.chatRunId) && !retryOwnerIsCurrent()) {
       return "failed";
     }
     queued = prepared;
@@ -134,6 +136,10 @@ export async function sendPreparedChatQueueItem(
     queued.retryLifecycleRevision !== undefined && !options?.verifyBackgroundRetry
       ? retryOwnerIsCurrent
       : undefined;
+  let verifiedLeaf = initialLeafEntryId;
+  const replacedSubscription = () =>
+    options?.interrupted &&
+    options.interrupted.subscription !== chatHistoryRequests(host).subscriptionReady;
   let settingsPrepared = false;
   return settleDeliverySettings(
     host,
@@ -144,7 +150,15 @@ export async function sendPreparedChatQueueItem(
     async function deliver(settledItem, backgroundRetryLeaf): Promise<QueuedChatSendResult> {
       const queueSessionKey = queued.sessionKey ?? queuedSessionKey;
       const refreshTarget = options?.refreshTarget;
+      const reverify = replacedSubscription();
+      const verifySettledInterrupt =
+        options?.interrupted && !host.chatRunId && !options.canDispatch?.();
+      if (reverify && !verifySettledInterrupt && !retryOwnerIsCurrent()) {
+        return "pending";
+      }
       if (
+        reverify ||
+        verifySettledInterrupt ||
         (refreshTarget && pendingChatBranchChange(host)) ||
         (host.chatLoading &&
           (checkRetry ||
@@ -159,6 +173,9 @@ export async function sendPreparedChatQueueItem(
         }
         if (!ready) {
           return "pending";
+        }
+        if (options?.interrupted) {
+          verifiedLeaf = ready.expectedLeafEntryId;
         }
         return settleDeliverySettings(
           host,
@@ -178,7 +195,7 @@ export async function sendPreparedChatQueueItem(
           ? backgroundRetryLeaf
           : checkRetry || refreshTarget
             ? resolveQueuedChatLeaf(host, settledItem, options)
-            : initialLeafEntryId;
+            : verifiedLeaf;
       const routingSessionKey = queued.routingSessionKey;
       const route = routingSessionKey ?? queueSessionKey;
       let prepared = finishChatDeliveryAdmission(host, settledItem, storageMode, options);
@@ -188,7 +205,7 @@ export async function sendPreparedChatQueueItem(
       if (typeof prepared === "string") {
         return prepared;
       }
-      if (refreshTarget && !settingsPrepared) {
+      if ((refreshTarget || options?.interrupted) && !settingsPrepared) {
         const repair = prepareChatSendSettings(host, route, prepared.agentId, prepared.sessionId);
         settingsPrepared = true;
         if (repair) {
@@ -268,6 +285,10 @@ export async function sendPreparedChatQueueItem(
           routingSessionKey,
           presentationSessionKey,
         });
+      const settledInterrupt = options?.interrupted && !host.chatRunId;
+      if (settledInterrupt && !acceptsChatAmbientContext(message)) {
+        return setState("held", t("chat.sendErrors.reviewDraft")) ? "failed" : storageFailed();
+      }
       if (options?.target) {
         const access = readChatCommandTargetAccess(host, options.target);
         if (!access.allowed) {
@@ -410,8 +431,10 @@ export async function sendPreparedChatQueueItem(
         );
         return retained ? "failed" : storageFailed();
       };
+      const requests = chatHistoryRequests(host);
+      let turn: typeof requests.localTurn;
       try {
-        if (options?.canDispatch && !options.canDispatch()) {
+        if (replacedSubscription() || (options?.canDispatch && !options.canDispatch())) {
           if (!setState("failed", INTERRUPTED_SETTINGS_WAIT_ERROR)) {
             sendTiming?.cancel();
             return storageFailed();
@@ -425,7 +448,7 @@ export async function sendPreparedChatQueueItem(
           return "failed";
         }
         const deliveryLeafEntryId =
-          prepared.intent || prepared.offlineTarget
+          prepared.intent || (prepared.offlineTarget && !options?.interrupted)
             ? prepared.expectedLeafEntryId
             : expectedLeafEntryId === undefined && sendingItem.sessionId
               ? null
@@ -433,6 +456,16 @@ export async function sendPreparedChatQueueItem(
         const steering = prepared.queueMode === "steer" && isVisible() && hasDirectSessionRun(host);
         const joinsSessionRun = (steering || waitingForInjection) && !host.chatRunId;
         const request = routingSessionKey === undefined ? requestStoredChatSend : requestChatSend;
+        const { currentSessionId: sessionId, sessions } = host;
+        const resuming = sessionId && host.reconnectResumeSessionId === sessionId;
+        const ordinary =
+          !prepared.queueMode && !prepared.intent && !sendingItem.offlineTarget && !joinsSessionRun;
+        const ownsPane = () =>
+          requestConnectionIsCurrent() && host.sessions === sessions && isVisible();
+        const beginTurn = () => startLocalTurn(host, runId, requestStartedAtMs, ownsPane);
+        if (ordinary && !ownsRetry && !resuming && !host.chatRunId && isVisible()) {
+          turn = requests.localTurn = beginTurn();
+        }
         const ack = await request(host, {
           message,
           workContext: prepared.workContext,
@@ -458,7 +491,7 @@ export async function sendPreparedChatQueueItem(
             : {}),
           ...(sendingItem.sessionId ? { sessionId: sendingItem.sessionId } : {}),
           ...(prepared.intent ? { intent: prepared.intent, sessionId: prepared.sessionId } : {}),
-          ...(prepared.queueMode ? { queueMode: prepared.queueMode } : {}),
+          ...(settledInterrupt ? { requireIdle: true } : { queueMode: prepared.queueMode }),
           ...(prepared.replacesQueued ? { replacesQueued: prepared.replacesQueued } : {}),
           ...(prepared.widgetPrompt ? { widgetPrompt: true } : {}),
           ...(recording
@@ -547,6 +580,25 @@ export async function sendPreparedChatQueueItem(
           return "failed";
         }
         const completed = ack.status === "ok";
+        const interrupted = options?.interrupted;
+        if (
+          !completed &&
+          interrupted &&
+          ack.runId !== interrupted.runId &&
+          requests.interruptRetries === interrupted.branch &&
+          host.currentSessionId === sessionId &&
+          ownsPane()
+        ) {
+          const previous = requests.localTurn;
+          turn = requests.localTurn = beginTurn();
+          if (previous?.deferred && previous.runId === interrupted.runId && previous.isCurrent()) {
+            turn.deferred = true;
+          }
+        }
+        if (turn && requests.localTurn === turn) {
+          const acknowledged = { runId: ack.runId, acked: true };
+          requests.localTurn = completed ? undefined : Object.assign(turn, acknowledged);
+        }
         if (!completed && isVisible()) {
           if ((!host.chatRunId && !joinsSessionRun) || prepared.queueMode === "interrupt") {
             adoptStartedChatRun(host, ack.runId, startedAt);
@@ -708,7 +760,7 @@ export async function sendPreparedChatQueueItem(
           err instanceof GatewayRequestError && isAgentRuntimeRestrictionErrorDetails(err.details)
             ? err.details
             : undefined;
-        if (restriction && queued.offlineTarget !== "guarded") {
+        if (restriction && queued.offlineTarget !== "guarded" && !options?.interrupted) {
           const error = formatConnectError(err);
           finishSending();
           const failed = setState("failed", error);
@@ -792,6 +844,12 @@ export async function sendPreparedChatQueueItem(
         return failureResult;
       } finally {
         finishSending();
+        if (turn && requests.localTurn === turn && (!turn.acked || host.chatRunId !== turn.runId)) {
+          delete requests.localTurn;
+          if (turn.deferred && turn.isCurrent()) {
+            void loadChatHistory(host, { reconcileBeforeSend: true, deferBranches: true });
+          }
+        }
       }
     },
     checkRetry,

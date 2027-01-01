@@ -497,9 +497,10 @@ it.each([
   { label: "intent", extra: { intent: { kind: "session-goal-start", version: 1, issuedAtMs: 1 } } },
   { label: "command", extra: { localCommandName: "compact", localCommandArgs: "" } },
   { label: "steer", extra: { queueMode: "steer" } },
+  { label: "Interrupt", extra: { queueMode: "interrupt", offlineTarget: "captured" } },
 ] satisfies Array<{ label: string; extra: Partial<ChatQueueItem> }>)(
   "does not readdress a confirmed recovery $label",
-  async ({ extra }) => {
+  async ({ extra, label }) => {
     const host = makeChatHost({
       settings: { gatewayUrl: "ws://confirmed-recovery.test" },
       sessionKey: "agent:main:review",
@@ -507,11 +508,17 @@ it.each([
       agentsList: { defaultId: "main", mainKey: "main", scope: "per-sender", agents: [] },
       requestHandlers: {},
     });
-    const entry = seedRecordedRecovery(host, recoveryFirst, recoveryFirst, extra);
-    const destination = captureChatOutboxRecoveryDestination(host, {
-      sessionKey: host.sessionKey,
-      agentId: "main",
-    });
+    let entry = seedRecordedRecovery(host, recoveryFirst, recoveryFirst, extra);
+    const capture = () =>
+      captureChatOutboxRecoveryDestination(host, { sessionKey: host.sessionKey, agentId: "main" });
+    if (label === "Interrupt") {
+      expect(restoreChatOutboxRecovery(host, entry, capture()!)).toBe("destination-mismatch");
+      expect(listStoredChatOutboxes(host)).toEqual([]);
+      host.sessionKey = recoveryFirst;
+      host.currentSessionId = "source-physical";
+      entry = readChatOutboxRecovery(host).entries[0]!;
+    }
+    const destination = capture();
     expect(destination).not.toBeNull();
     expect(restoreChatOutboxRecovery(host, entry, destination!)).toBe("restored");
     onTestFinished(chatOutboxOwner(host).subscribe(host));

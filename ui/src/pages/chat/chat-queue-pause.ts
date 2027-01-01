@@ -65,23 +65,6 @@ export function chatOutboxRequiresIdle(item: ChatQueueItem): boolean {
   return !item.sendAttempts && item.sendRequestStartedAtMs === undefined && !item.queueMode;
 }
 
-export function chatOutboxHead(
-  host: Host,
-  queue: readonly ChatQueueItem[],
-  eligible: (entry: ChatQueueItem) => boolean,
-  scope = paneScope(host),
-  fresh?: ReadonlySet<string>,
-) {
-  const parked = parkedChatQueueRows(host, scope);
-  return queue.find(
-    (entry) =>
-      (fresh?.has(entry.id) ||
-        (!parked?.has(entry.id) &&
-          (entry.sendState !== "failed" || entry.localCommandName || entry.offlineTarget))) &&
-      eligible(entry),
-  );
-}
-
 export function resumeParkedChatQueueItem(
   host: Host,
   scope: StoredChatOutboxScope,

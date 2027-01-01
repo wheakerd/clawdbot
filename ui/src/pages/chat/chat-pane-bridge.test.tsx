@@ -7,9 +7,14 @@ import { createDeferred } from "../../../../test/helpers/promise.js";
 import { adoptBootComposer, retireBootComposer } from "../../app/boot-composer.ts";
 import type { ApplicationContext } from "../../app/context.ts";
 import { loadSettings } from "../../app/settings.ts";
+import { listStoredChatOutboxes } from "../../lib/chat/outbox-store-projection.ts";
+import { outboxStorageScope } from "../../lib/chat/outbox-store-scope.ts";
+import { captureChatOutboxAdmission } from "../../lib/chat/outbox-store.ts";
 import { createApplicationContextProvider } from "../../test-helpers/application-context.ts";
 import { createMockBoardProvider } from "../../test-helpers/board-provider.ts";
 import { waitForSolid } from "../../test-helpers/solid-settle.ts";
+import { createStorageMock } from "../../test-helpers/storage.ts";
+import { admitQueuedMessageForSession } from "./chat-outbox-admission.test-support.ts";
 import { createMountedPanes } from "./chat-pane-mounted.test-support.ts";
 import type { ChatPaneProps } from "./chat-pane.tsx";
 import "./chat-pane.tsx";
@@ -190,14 +195,204 @@ it("replaces the command provider while document-hidden rendering is parked", as
   await pane.updateComplete;
 });
 
+const review = {
+  id: "bridge-review",
+  runId: "bridge-paused-run",
+  canContinue: true,
+  explanation: "The agent tried to modify a synthetic file outside the selected project.",
+  continuationMessage: "Continue only inside the selected project.",
+};
+
+it.each([
+  { sendState: "held", pause: "before Retry", failedWrite: false },
+  { sendState: "failed", pause: "before Retry", failedWrite: false },
+  { sendState: "held", pause: "while editing", failedWrite: false },
+  { sendState: "failed", pause: "while editing", failedWrite: false },
+  { sendState: "held", pause: "before Retry", failedWrite: true },
+  { sendState: "held", pause: "offline", failedWrite: false },
+] as const)(
+  "saves a $sendState Interrupt draft without sending ($pause, write failure: $failedWrite)",
+  async ({ sendState, pause, failedWrite }) => {
+    vi.stubGlobal("sessionStorage", createStorageMock());
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const id = "paused-draft";
+    const fixture = mountedFixture(id, { agentId: "main" });
+    const { context, sessionKey, emitGatewayEvent } = fixture;
+    const request = vi.spyOn(expectDefined(context.gateway.snapshot.client, "client"), "request");
+    const container = document.body.appendChild(createApplicationContextProvider(context));
+    onTestFinished(() => container.remove());
+    const pane = fixture.mount(sessionKey);
+    container.appendChild(pane.element);
+    await pane.updateComplete;
+    await vi.dynamicImportSettled();
+    const { state } = pane;
+    const row = { createdAt: 1, sessionKey, agentId: "main", routingSessionKey: sessionKey };
+    const draft = {
+      ...row,
+      id: "draft",
+      text: "Include the published totals",
+      sessionId: id,
+      sendRunId: "original-delivery",
+      expectedLeafEntryId: "start",
+      sendAttempts: 0,
+      sendState,
+      queueMode: "interrupt",
+      offlineTarget: "captured",
+      storageScope: outboxStorageScope(state, true),
+    } as const;
+    const ordinary = { ...row, id: "ordinary", text: "Ordinary", sendState: "held" } as const;
+    const attempted = {
+      ...draft,
+      id: "attempted",
+      text: "Earlier input",
+      sendRunId: "earlier-delivery",
+      sendAttempts: 1,
+      sendState: "held",
+    } as const;
+    for (const item of [draft, ordinary, attempted]) {
+      const admission = captureChatOutboxAdmission(state, sessionKey, "main");
+      expect(admitQueuedMessageForSession(state, admission, item)).toBe(true);
+    }
+    const pauseSession = async () => {
+      const session = { key: sessionKey, kind: "direct", sessionId: id, agentId: "main" };
+      emitGatewayEvent("sessions.changed", {
+        sessionKey,
+        agentId: "main",
+        session: { ...session, updatedAt: 2, snapshotAt: 2, providerReview: review },
+      });
+      await waitForSolid(() =>
+        expect(pane.querySelector<HTMLTextAreaElement>(composerSelector)?.disabled).toBe(true),
+      );
+    };
+    const buttons = (label: string) =>
+      pane.element.querySelectorAll<HTMLButtonElement>(`.chat-queue [aria-label="${label}"]`);
+    const editor = () => pane.querySelector<HTMLTextAreaElement>(".chat-queue__edit-input");
+    if (pause === "before Retry") {
+      await pauseSession();
+      await waitForSolid(() => expect(buttons("Retry queued message")).toHaveLength(1));
+    }
+    request.mockClear();
+    if (pause === "offline") {
+      context.gateway.snapshot.phase = "reconnecting";
+      pane.applyGatewaySnapshot(context.gateway.snapshot);
+      const item = await waitForSolid(() =>
+        expectDefined(
+          !state.connected ? pane.querySelector('[data-chat-queue-item="draft"]') : null,
+          "visible offline draft",
+        ),
+      );
+      item.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      item.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }));
+    } else {
+      await waitForSolid(() => expect(buttons("Retry queued message").length).toBeGreaterThan(0));
+      buttons("Retry queued message")[0]!.click();
+    }
+    const input = await waitForSolid(() => expectDefined(editor(), "draft editor"));
+    expect(input.value).toBe(draft.text);
+    if (pause === "while editing") {
+      await pauseSession();
+      expect(editor()).toBe(input);
+    }
+    input.value = "/help deploy";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    if (failedWrite) {
+      const write = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => {
+        throw new DOMException("Storage full", "QuotaExceededError");
+      });
+      buttons("Save draft")[0]!.click();
+      await waitForSolid(() =>
+        expect(pane.element.textContent).toContain("Couldn’t save your edit."),
+      );
+      expect(editor()?.value).toBe("/help deploy");
+      expect(listStoredChatOutboxes(state)[0]?.queue[0]).toMatchObject({
+        id: draft.id,
+        text: draft.text,
+      });
+      write.mockRestore();
+    }
+    buttons("Save draft")[0]!.click();
+    await waitForSolid(() => expect(editor()).toBeNull());
+    expect(listStoredChatOutboxes(state)[0]?.queue).toMatchObject([
+      { ...draft, text: "/help deploy", sendState: "held" },
+      ordinary,
+      { id: attempted.id, sendRunId: attempted.sendRunId, sendAttempts: 1 },
+    ]);
+    const methods = request.mock.calls.map(([method]) => method);
+    expect(methods).not.toContain("chat.send");
+    expect(methods).not.toContain("chat.history");
+  },
+);
+
+it("shows a peer edit conflict while provider review is active", async () => {
+  vi.stubGlobal("sessionStorage", createStorageMock());
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const id = "peer-draft";
+  const fixture = mountedFixture(id, { agentId: "main" });
+  const { context, sessionKey, emitGatewayEvent } = fixture;
+  const request = vi.spyOn(expectDefined(context.gateway.snapshot.client, "client"), "request");
+  const container = document.body.appendChild(createApplicationContextProvider(context));
+  onTestFinished(() => container.remove());
+  const first = fixture.mount(sessionKey);
+  const second = fixture.mount(sessionKey);
+  container.append(first.element, second.element);
+  await Promise.all([first.updateComplete, second.updateComplete]);
+  await vi.dynamicImportSettled();
+  const state = first.state;
+  const draft = {
+    id: "draft",
+    text: "Keep these totals",
+    createdAt: 1,
+    sessionKey,
+    agentId: "main",
+    routingSessionKey: sessionKey,
+    sessionId: id,
+    sendRunId: "delivery",
+    expectedLeafEntryId: "start",
+    sendAttempts: 0,
+    sendState: "held",
+    queueMode: "interrupt",
+    offlineTarget: "captured",
+    storageScope: outboxStorageScope(state, true),
+  } as const;
+  expect(
+    admitQueuedMessageForSession(
+      state,
+      captureChatOutboxAdmission(state, sessionKey, "main"),
+      draft,
+    ),
+  ).toBe(true);
+  const session = { key: sessionKey, kind: "direct", sessionId: id, agentId: "main" };
+  emitGatewayEvent("sessions.changed", {
+    sessionKey,
+    agentId: "main",
+    session: { ...session, updatedAt: 2, snapshotAt: 2, providerReview: review },
+  });
+  const retry = (pane: typeof first) =>
+    pane.element.querySelector<HTMLButtonElement>('[aria-label="Retry queued message"]');
+  await waitForSolid(() => expect(retry(first)).not.toBeNull());
+  await waitForSolid(() => expect(retry(second)).not.toBeNull());
+  request.mockClear();
+  retry(first)!.click();
+  await waitForSolid(() =>
+    expect(first.element.querySelector(".chat-queue__edit-input")).not.toBeNull(),
+  );
+  retry(second)!.click();
+  await waitForSolid(() =>
+    expect(second.element.textContent).toContain(
+      "A queued message is being edited in another pane.",
+    ),
+  );
+  expect(first.element.querySelector(".chat-queue__edit-input")).not.toBeNull();
+  const methods = request.mock.calls.map(([method]) => method);
+  expect(methods).not.toContain("chat.send");
+  expect(methods).not.toContain("chat.history");
+});
+
 it("opens provider findings through the mounted pane's first rendered frame", async () => {
-  const review = {
-    id: "bridge-review",
-    runId: "bridge-paused-run",
-    canContinue: true,
-    explanation: "The agent tried to modify a synthetic file outside the selected project.",
-    continuationMessage: "Continue only inside the selected project.",
-  };
   const { container, pane } = mountedFixture("bridge-provider-review", {
     agentId: "main",
     providerReview: review,
