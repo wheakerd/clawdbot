@@ -20,7 +20,7 @@ import { readAttemptTerminal } from "./attempt-terminal.test-helper.js";
 import { TURN_TERMINAL_SETTLEMENT_TIMEOUT_MS } from "./attempt-timeouts.js";
 import { nativeCommandItem } from "./codex-app-server.test-fixtures.js";
 import { isJsonObject, type CodexServerNotification, type JsonObject } from "./protocol.js";
-import { itemNotification, turnCompleted } from "./protocol.test-helpers.js";
+import { itemNotification, rawItemCompleted, turnCompleted } from "./protocol.test-helpers.js";
 import {
   bindProductionHarnessHostCapabilitiesForTest,
   createStartedThreadHarness,
@@ -242,9 +242,14 @@ it("seals native steering when terminal receipt arrives behind its queued prefix
   expect(f.harness.requests.some((request) => request.method === "turn/steer")).toBe(false);
   expect(f.recorder.persistApproved).not.toHaveBeenCalled();
   expect(readAttemptTerminal(result)).toMatchObject(successfulTerminal);
+  expect(result.assistantTexts).toEqual([prefixText]);
   const messages = await f.readMessages();
   expect(messages.filter((message) => messageText(message) === steerText)).toEqual([]);
-  expect(messages.filter((message) => messageText(message) === prefixText)).toHaveLength(1);
+  expect(
+    messages.filter(
+      (message) => messageText(message) === prefixText && message.excludeFromContext !== true,
+    ),
+  ).toHaveLength(1);
 });
 
 it("keeps one steering prefix and source through degraded tainted native completion", async () => {
@@ -319,6 +324,173 @@ it("keeps one steering prefix and source through degraded tainted native complet
     __openclaw: { turnTainted: true, settlementWarning: expect.any(Object) },
   });
   expect(resolveActiveEmbeddedRunSessionId(f.target.sessionKey)).toBeUndefined();
+});
+
+it("refuses a steer when the text before it cannot be saved", async () => {
+  vi.spyOn(codexTranscriptMirrorRuntime, "mirror")
+    .mockRejectedValueOnce(new Error("disk full"))
+    .mockRejectedValueOnce(new Error("disk full"));
+  expect(f.queue()).toBe(true);
+  await vi.waitFor(() => expect(f.accepted).toHaveBeenCalledExactlyOnceWith(false), fastWait);
+  expect(f.recorder.persistApproved).not.toHaveBeenCalled();
+  expect(f.harness.requests.some((request) => request.method === "turn/steer")).toBe(false);
+
+  await f.complete([prefix]);
+  expect((await f.run).assistantTexts).toEqual([prefixText]);
+  expect((await f.readMessages()).map(messageText)).toContain(prefixText);
+});
+
+const draft = { id: "draft", type: "agentMessage", phase: "final_answer", text: "" };
+
+async function streamDraft() {
+  await f.harness.notify(itemNotification("item/started", draft));
+  await f.harness.notify({
+    method: "item/agentMessage/delta",
+    params: { threadId: "thread-1", turnId: "turn-1", itemId: draft.id, delta: "Half a draft" },
+  });
+}
+
+async function expectTextsAroundTool(before: string[], after: string) {
+  await f.run;
+  const messages = await f.readMessages();
+  const texts = messages.map(messageText);
+  const tool = messages.findIndex((message) => message.role === "toolResult");
+  expect(tool).toBeGreaterThan(0);
+  expect(texts.slice(0, tool).filter((text) => [...before, after].includes(text))).toEqual(before);
+  expect(texts.slice(tool).filter((text) => [...before, after].includes(text))).toEqual([after]);
+}
+
+it.each([false, true])(
+  "saves an earlier answer above a tool that only the finished turn reports, later answer seen: %s",
+  async (seen) => {
+    const answer = { ...draft, text: codaText };
+    if (seen) {
+      await f.item(answer);
+    }
+    await f.complete([prefix, nativeCommandItem("late-command", "completed", 1), answer]);
+    await expectTextsAroundTool([prefixText], codaText);
+  },
+);
+
+it("saves an earlier answer above commentary that only the finished turn reports", async () => {
+  const unlabeled = { id: "unlabeled", type: "agentMessage", text: "Unlabeled step." };
+  const note = { id: "note", type: "agentMessage", phase: "commentary", text: "Just a note." };
+  await f.complete([prefix, unlabeled, note, { ...draft, text: codaText }]);
+  await f.run;
+  const texts = (await f.readMessages()).map(messageText);
+  expect(
+    texts.filter((text) => [prefixText, unlabeled.text, note.text, codaText].includes(text)),
+  ).toEqual([prefixText, unlabeled.text, note.text, codaText]);
+});
+
+it("saves a finished answer above a tool that Codex requests directly", async () => {
+  await f.harness.handleServerRequest({
+    id: "direct-tool",
+    method: "item/tool/call",
+    params: {
+      threadId: "thread-1",
+      turnId: "turn-1",
+      callId: "direct-call",
+      namespace: null,
+      tool: "missing_tool",
+      arguments: {},
+    },
+  });
+  const answer = { ...draft, text: codaText };
+  await f.item(answer);
+  await f.complete([prefix, answer]);
+  await expectTextsAroundTool([prefixText], codaText);
+});
+
+it("leaves out a queued draft when the turn ends with another answer", async () => {
+  await streamDraft();
+  const lock = await f.hold();
+  const mirror = vi.spyOn(codexTranscriptMirrorRuntime, "mirror");
+  expect(f.queue()).toBe(true);
+  await vi.waitFor(() => expect(mirror).toHaveBeenCalledOnce(), fastWait);
+  const terminal = f.complete([prefix, { ...draft, text: codaText }]);
+  await vi.waitFor(() => expect(f.accepted).toHaveBeenCalledExactlyOnceWith(false), fastWait);
+  lock.release();
+  await lock.writer;
+  await terminal;
+  await f.run;
+  const texts = (await f.readMessages()).map(messageText).join("\n");
+  expect(texts).toContain(codaText);
+  expect(texts).not.toContain("Half a draft");
+});
+
+it("saves a draft once when the save before a steer loses its confirmation", async () => {
+  await streamDraft();
+  const mirror = codexTranscriptMirrorRuntime.mirror;
+  vi.spyOn(codexTranscriptMirrorRuntime, "mirror").mockImplementationOnce(async (params) => {
+    await mirror({ ...params, checkpoint: undefined });
+    throw new Error("confirmation lost");
+  });
+  expect(f.queue()).toBe(true);
+  await vi.waitFor(() => expect(f.accepted).toHaveBeenCalledOnce(), fastWait);
+  const answer = { ...draft, text: "Half a draft, now whole." };
+  await f.item(answer);
+  await f.complete([prefix, answer]);
+  await f.run;
+  const texts = (await f.readMessages()).map(messageText).join("\n");
+  expect(texts.split("Half a draft")).toHaveLength(2);
+  expect(texts).toContain("now whole.");
+});
+
+it("drops an unsaved draft when its steer is refused", async () => {
+  await streamDraft();
+  vi.spyOn(codexTranscriptMirrorRuntime, "mirror")
+    .mockRejectedValueOnce(new Error("disk full"))
+    .mockRejectedValueOnce(new Error("disk full"));
+  expect(f.queue()).toBe(true);
+  await vi.waitFor(() => expect(f.accepted).toHaveBeenCalledExactlyOnceWith(false), fastWait);
+
+  const answer = { ...draft, text: codaText };
+  await f.item(answer);
+  await f.complete([prefix, answer]);
+  expect((await f.run).assistantTexts).toEqual([prefixText, codaText]);
+  const texts = (await f.readMessages()).map(messageText);
+  expect(texts).toContain(codaText);
+  expect(texts.join("\n")).not.toContain("Half a draft");
+});
+
+it("saves finished work before a steer while other output is still arriving", async () => {
+  await f.harness.notify(
+    rawItemCompleted({
+      type: "function_call",
+      call_id: "command",
+      name: "exec_command",
+      arguments: JSON.stringify({ cmd: "echo saved" }),
+    }),
+  );
+  await f.harness.notify(
+    itemNotification("item/started", {
+      id: "note",
+      type: "agentMessage",
+      phase: "commentary",
+      text: "Still typing",
+    }),
+  );
+  await f.item(nativeCommandItem("command", "completed", 1));
+  expect(f.queue()).toBe(true);
+  await vi.waitFor(() => expect(f.accepted).toHaveBeenCalledExactlyOnceWith(true), fastWait);
+
+  const messages = await f.readMessages();
+  expect(messages.slice(-4).map((message) => message.role)).toEqual([
+    "assistant",
+    "assistant",
+    "toolResult",
+    "user",
+  ]);
+  expect(messages.map(messageText)).not.toContain("Still typing");
+  const note = {
+    id: "note",
+    type: "agentMessage",
+    phase: "commentary",
+    text: "Still typing. Done.",
+  };
+  await f.item(note);
+  expect((await f.readMessages()).map(messageText).slice(-2)).toEqual([steerText, note.text]);
 });
 
 it("persists a controller-adapted human steer before native dispatch", async () => {
