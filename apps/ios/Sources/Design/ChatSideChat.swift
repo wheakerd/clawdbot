@@ -98,6 +98,13 @@ enum ChatSideChat {
         return OpenClawChatGatewayRequest(method: fork.method, params: params, timeoutMs: timeoutMs)
     }
 
+    /// Makes a side chat an ordinary session, which its main chat no longer archives or deletes.
+    static func moveToTopLevelRequest(_ session: OpenClawChatSessionEntry) -> OpenClawChatGatewayRequest {
+        var params = ["key": AnyCodable(session.key), "sidebarRoot": AnyCodable(true)]
+        if let sessionID = session.sessionId { params["expectedSessionId"] = AnyCodable(sessionID) }
+        return OpenClawChatGatewayRequest(method: "sessions.patch", params: params, timeoutMs: 15000)
+    }
+
     /// Whether `key` names a session the person can read (`sessions.describe` answers null for a missing one).
     static func sessionExists(
         _ key: String,
@@ -325,6 +332,7 @@ struct ChatSideChatSwitcher {
     let parent: OpenClawChatSessionEntry?
     let select: (String) -> Void
     let startNew: () -> Void
+    let moveToTopLevel: (OpenClawChatSessionEntry) -> Void
 }
 
 extension ChatSideChat {
@@ -428,6 +436,11 @@ struct ChatSideChatSheet: View {
                 ForEach(switcher.chats, id: \.key) { chat in
                     Text(verbatim: ChatSideChat.shortTitle(chat)).tag(chat.key)
                 }
+            }
+            if !isNew, let chat = switcher.chats.first(where: { $0.key == current }) {
+                Divider()
+                Button("Move to Top Level", systemImage: "arrow.up.right") { switcher.moveToTopLevel(chat) }
+                    .accessibilityIdentifier("chat-side-chat-move")
             }
         } label: {
             VStack(spacing: 0) {
