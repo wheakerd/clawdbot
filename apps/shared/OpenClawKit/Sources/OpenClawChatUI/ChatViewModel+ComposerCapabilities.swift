@@ -344,9 +344,15 @@ extension OpenClawChatViewModel {
     func loadComposerCapabilities(force: Bool = false) async {
         guard self.supportsComposerCapabilities, !self.isAwaitingSessionOpen else { return }
         let ownerID = self.composerCapabilityOwnerID
+        let alreadyRefreshingMissedChanges =
+            self.composerCapabilityState.missedChanges &&
+            self.composerCapabilityState.inFlightMissedChangesLoadGeneration ==
+            self.composerCapabilityState.loadGeneration
         if !force,
            self.composerCapabilityState.ownerID == ownerID,
-           self.composerCapabilityState.phase == .loaded || self.composerCapabilityState.phase == .loading
+           (!self.composerCapabilityState.missedChanges &&
+               (self.composerCapabilityState.phase == .loaded || self.composerCapabilityState.phase == .loading)) ||
+           alreadyRefreshingMissedChanges
         {
             return
         }
@@ -358,7 +364,15 @@ extension OpenClawChatViewModel {
             self.composerCapabilityState.catalog = OpenClawChatComposerCapabilityCatalog()
         }
         self.composerCapabilityState.ownerID = ownerID
-        if !self.composerCapabilityState.missedChanges { self.composerCapabilityState.phase = .loading }
+        let refreshingMissedChanges = self.composerCapabilityState.missedChanges
+        self.composerCapabilityState.inFlightMissedChangesLoadGeneration =
+            refreshingMissedChanges ? loadGeneration : nil
+        defer {
+            if self.composerCapabilityState.inFlightMissedChangesLoadGeneration == loadGeneration {
+                self.composerCapabilityState.inFlightMissedChangesLoadGeneration = nil
+            }
+        }
+        if !refreshingMissedChanges { self.composerCapabilityState.phase = .loading }
         self.composerCapabilityState.notice = nil
         self.composerCapabilityState.errorMessage = nil
         let target = self.currentModelPatchTarget()

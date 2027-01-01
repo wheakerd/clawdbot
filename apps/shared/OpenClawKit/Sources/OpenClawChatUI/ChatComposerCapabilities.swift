@@ -343,6 +343,7 @@ final class OpenClawChatComposerCapabilityState {
 
     var ownerID = ""
     var loadGeneration: UInt64 = 0
+    @ObservationIgnored var inFlightMissedChangesLoadGeneration: UInt64?
     var mutationGeneration: UInt64 = 0
     var missedChanges = false
     var phase = Phase.idle
